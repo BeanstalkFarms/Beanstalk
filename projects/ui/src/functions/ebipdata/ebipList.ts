@@ -269,4 +269,19 @@ export const ebipList = [
         id: '',
       }
     },
+    {
+      id: 'ebip-25',
+      title: 'EBIP-25: Temporarily Pause Unripe Well Converts',
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1795980810,
+      end: 1795980810,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
   ];
