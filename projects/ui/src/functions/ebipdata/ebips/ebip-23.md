@@ -45,7 +45,7 @@ Transfer 130,004.1030895268 BEAN:wstETH Well LP from Beanstalk to the Request fo
 
 Traders can trade directly in the Well for immediate execution or submit a private RFF through the Beanstalk interface. A trader requesting a fill approves the RFF Multisig to transfer the input Beans or wstETH. The policy orders requests by submission time and prices them at the time of fill. It calls for fills at irregular intervals within one month of submission and lets the multisig skip de minimis requests.
 
-The fill calculation uses constant-product pricing with the combined reserves at fill time. For each token, add the amount in the Well and the amount held by the RFF Multisig. For an input quantity $x$, the output is $xR_{\mathrm{out}}/(R_{\mathrm{in}}+x)$, where $R_{\mathrm{in}}$ and $R_{\mathrm{out}}$ are the combined reserves of the input and output tokens, respectively.
+The fill calculation uses constant-product pricing with the combined reserves at fill time. For each token, add the amount in the Well and the amount held by the RFF Multisig. For an input quantity `x`, the output is `x × R_out / (R_in + x)`, where `R_in` and `R_out` are the combined reserves of the input and output tokens, respectively.
 
 ### 3. LP replenishment
 
