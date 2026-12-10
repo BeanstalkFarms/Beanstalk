@@ -270,6 +270,111 @@ export const ebipList = [
       }
     },
     {
+      id: 'ebip-18',
+      title: "EBIP-18: Burn Excess Unripe and Ripe Beans",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1728418251,
+      end: 1728418251,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-19',
+      title: "EBIP-19: Misc Bug Fixes 2",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1728788056,
+      end: 1728788056,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-20',
+      title: "EBIP-20: Remove Transfer Plots",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1750238631,
+      end: 1750238631,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-21',
+      title: "EBIP-21: Re-Add Transfer Plots and Fix Pod Listing Fills",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1751642979,
+      end: 1751642979,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-22',
+      title: "EBIP-22: Remove transferInternalTokenFrom Function",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1772740799,
+      end: 1772740799,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-23',
+      title: "EBIP-23: AI Safety Precautions",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1787541823,
+      end: 1787541823,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
+      id: 'ebip-24',
+      title: "EBIP-24: Migrate Beanstalk’s Bug Bounty Program to Sherlock",
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1795309116,
+      end: 1795309116,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
+    {
       id: 'ebip-25',
       title: 'EBIP-25: Temporarily Pause Unripe Well Converts',
       choices: [],
