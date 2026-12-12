@@ -17,6 +17,59 @@ const REQUEST = {
 } as const;
 
 describe('RFF API client', () => {
+  it('requests the exact input in base units and preserves the full output precision', async () => {
+    const input = {
+      tokenIn: BEAN_ADDRESS,
+      tokenOut: WSTETH_ADDRESS,
+      amountIn: 136_106_922_811n,
+    };
+    const client = new RffApiClient(
+      'https://rff.bean.money',
+      async (url, init) => {
+        const request = new Request(url, init);
+        expect(request.url).toBe('https://rff.bean.money/v1/quote');
+        expect(request.method).toBe('POST');
+        expect(await request.json()).toEqual({
+          ...input,
+          amountIn: '136106922811',
+          turnstileToken: 'quote-token',
+        });
+        return Response.json({
+          amountOut: '10858266131445158052',
+          blockNumber: '532575165',
+          reserveBean: '15818065987267',
+          reserveWsteth: '1272783571819310613442',
+          expiresAt: 1_797_051_959,
+        });
+      }
+    );
+    await expect(client.getQuote(input, 'quote-token')).resolves.toEqual({
+      amountOut: 10_858_266_131_445_158_052n,
+      expiresAt: 1_797_051_959,
+    });
+  });
+
+  it.each([
+    { amountOut: '0', expiresAt: 2_000_000_000 },
+    { amountOut: 123, expiresAt: 2_000_000_000 },
+    { amountOut: '1.2', expiresAt: 2_000_000_000 },
+    { amountOut: '123' },
+  ])('rejects a malformed or empty quote %j', async (response) => {
+    const client = new RffApiClient('https://rff.bean.money', async () =>
+      Response.json(response)
+    );
+    await expect(
+      client.getQuote(
+        {
+          tokenIn: WSTETH_ADDRESS,
+          tokenOut: BEAN_ADDRESS,
+          amountIn: 1_000_000_000_000_000_000n,
+        },
+        'quote-token'
+      )
+    ).rejects.toThrow(/invalid/);
+  });
+
   it('loads the public runtime contract configuration', async () => {
     const client = new RffApiClient('https://rff.bean.money', async () =>
       Response.json({
