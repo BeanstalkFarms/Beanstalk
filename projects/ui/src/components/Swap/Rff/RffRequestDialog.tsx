@@ -138,7 +138,7 @@ const RffRequestDialog: React.FC<Props> = ({
       tokenOut: tokenOut.address as Address,
       amountIn,
     },
-    open && !!config && !requestId,
+    open && !requestId ? config?.safeAddress : undefined,
     turnstile.getToken
   );
 
