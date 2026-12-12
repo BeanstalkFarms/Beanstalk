@@ -27,6 +27,15 @@ export type CreateRffRequestResponse = {
   created: boolean;
 };
 
+export type RffQuoteInput = Pick<RffSwapRequest, 'tokenIn' | 'tokenOut'> & {
+  amountIn: bigint;
+};
+
+export type RffQuote = {
+  amountOut: bigint;
+  expiresAt: number;
+};
+
 export type RffRuntimeConfig = {
   turnstileSiteKey: string;
   chainId: number;
@@ -119,6 +128,31 @@ export class RffApiClient {
       beanAddress: getAddress(config.beanAddress),
       wstethAddress: getAddress(config.wstethAddress),
     };
+  }
+
+  async getQuote(
+    input: RffQuoteInput,
+    turnstileToken: string,
+    signal?: AbortSignal
+  ): Promise<RffQuote> {
+    const response = await this.request<{
+      amountOut: string;
+      expiresAt: number;
+    }>('/v1/quote', {
+      method: 'POST',
+      signal,
+      body: JSON.stringify({
+        tokenIn: input.tokenIn,
+        tokenOut: input.tokenOut,
+        amountIn: input.amountIn.toString(),
+        turnstileToken,
+      }),
+    });
+    const amountOut = integer(response.amountOut, 'quote amount');
+    if (amountOut === 0n || !Number.isSafeInteger(response.expiresAt)) {
+      throw new Error('The RFF service returned an invalid quote.');
+    }
+    return { amountOut, expiresAt: response.expiresAt };
   }
 
   getSession(): Promise<{ requester: Address }> {

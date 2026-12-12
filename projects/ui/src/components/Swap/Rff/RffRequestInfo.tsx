@@ -12,8 +12,8 @@ const RffRequestInfo: React.FC<InfoProps> = ({
   safeAddress,
 }) => (
   <Typography color="text.secondary">
-    Submit an intent to swap Bean ↔ wstETH, utilizing the full reserves held by
-    the{' '}
+    Submit an intent to swap Bean ↔ wstETH. The estimate uses the combined
+    reserves of the Well and the{' '}
     {safeAddress ? (
       <Link
         href={`https://app.safe.global/home?safe=arb1:${safeAddress}`}
@@ -47,11 +47,11 @@ export const RffMinimumReceivedLabel: React.FC = () => (
     <Typography color="text.secondary">Minimum received</Typography>
     <Tooltip
       arrow
-      title="The RFF will execute the swap using the minimum of: 1) the requested RFF amount, 2) the approved amount, and 3) the user’s total selected balance at the time of fill."
+      title="The minimum is 99% of the estimated RFF output. If only part of your request is filled, the minimum scales with the amount filled. Your approval and selected balance can limit the fill."
     >
       <IconButton
         size="small"
-        aria-label="How the fill amount is determined"
+        aria-label="How the minimum is calculated"
         sx={{ p: 0.25, color: 'text.secondary' }}
       >
         <InfoOutlinedIcon sx={{ fontSize: 16 }} />

@@ -34,6 +34,7 @@ import {
 } from '~/lib/Rff/session';
 import { useQueryClient } from '@tanstack/react-query';
 
+import { displayFullBN } from '~/util';
 import { requestStatusText, requestTokenSymbol } from './requestDisplay';
 
 function readableError(error: unknown): string {
@@ -134,7 +135,7 @@ const RffRequestsCard: React.FC = () => {
 
   const renderAmount = (value: bigint, address: Address) => {
     const token = tokenFor(address);
-    return `${token.fromBlockchain(value).toHuman('short')} ${token.symbol}`;
+    return `${displayFullBN(token.fromBlockchain(value), 6)} ${token.symbol}`;
   };
 
   const renderList = () => {

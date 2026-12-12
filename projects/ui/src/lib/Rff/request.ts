@@ -2,6 +2,7 @@ import { getAddress, hashTypedData, type Address, type Hex } from 'viem';
 
 export const ARBITRUM_CHAIN_ID = 42_161;
 export const RFF_SCHEMA_VERSION = '1';
+export const RFF_SLIPPAGE_BPS = 100;
 export const BEAN_ADDRESS = getAddress(
   '0xBEA0005B8599265D41256905A9B3073D397812E4'
 );
