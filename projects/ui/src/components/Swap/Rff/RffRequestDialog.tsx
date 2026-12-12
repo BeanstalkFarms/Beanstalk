@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import BigNumber from 'bignumber.js';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import {
@@ -39,12 +38,13 @@ import { RffSessionManager } from '~/lib/Rff/session';
 import useRffApproval from '~/hooks/rff/useRffApproval';
 import { rffQueryKeys, useRffConfig } from '~/hooks/rff/useRff';
 import { rffApi } from '~/lib/Rff/runtime';
-import { fetchInstantTokenUsdPrices } from '~/lib/Rff/oracle';
+import useRffQuote, { isQuoteFresh } from '~/hooks/rff/useRffQuote';
 import {
   buildRffRequest,
   buildRffSwapRequestTypedData,
   minimumAmountOut,
   randomRffNonce,
+  RFF_SLIPPAGE_BPS,
 } from '~/lib/Rff/request';
 import { displayFullBN, getTokenIndex } from '~/util';
 
@@ -52,8 +52,6 @@ import {
   balanceForSource,
   balanceModeForSource,
   isRffChain,
-  isRffOracleQuoteFresh,
-  oracleAmountOut,
   recipientForConnectedAccount,
 } from './model';
 import RffRequestInfo, { RffMinimumReceivedLabel } from './RffRequestInfo';
@@ -63,8 +61,6 @@ type Props = {
   onClose: () => void;
   announcementUrl: string;
 };
-
-const DEFAULT_SLIPPAGE_BPS = 100;
 
 function errorMessage(error: unknown): string {
   if (typeof error === 'string' && error) return error;
@@ -100,45 +96,6 @@ const RffRequestDialog: React.FC<Props> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [requestId, setRequestId] = useState<Hex | null>(null);
-  const [oraclePrices, setOraclePrices] = useState<{
-    bean: BigNumber;
-    wsteth: BigNumber;
-    fetchedAt: number;
-  } | null>(null);
-  const [oracleLoading, setOracleLoading] = useState(false);
-  const [oracleError, setOracleError] = useState<Error | null>(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    let active = true;
-
-    const refreshOraclePrices = async () => {
-      setOracleLoading(true);
-      try {
-        const [bean, wsteth] = await fetchInstantTokenUsdPrices(sdk, [
-          sdk.tokens.BEAN,
-          sdk.tokens.WSTETH,
-        ]);
-        if (!active) return;
-        setOraclePrices({ bean, wsteth, fetchedAt: Date.now() });
-        setOracleError(null);
-      } catch (error) {
-        if (active) {
-          setOraclePrices(null);
-          setOracleError(new Error(errorMessage(error)));
-        }
-      } finally {
-        if (active) setOracleLoading(false);
-      }
-    };
-
-    refreshOraclePrices();
-    const refreshTimer = window.setInterval(refreshOraclePrices, 60_000);
-    return () => {
-      active = false;
-      window.clearInterval(refreshTimer);
-    };
-  }, [open, sdk]);
 
   useEffect(() => {
     setRecipient(recipientForConnectedAccount(account));
@@ -170,27 +127,20 @@ const RffRequestDialog: React.FC<Props> = ({
     }
   }, [amount, tokenIn]);
 
-  const beanPrice = oraclePrices?.bean || new BigNumber(0);
-  const wstethPrice = oraclePrices?.wsteth || new BigNumber(0);
-  const tokenInIsBean = tokenIn.equals(sdk.tokens.BEAN);
-  const tokenInUsd = tokenInIsBean ? beanPrice : wstethPrice;
-  const tokenOutUsd = tokenInIsBean ? wstethPrice : beanPrice;
-  const quotedAmountOut = useMemo(
-    () =>
-      oracleAmountOut({
-        amountIn,
-        tokenInDecimals: tokenIn.decimals,
-        tokenOutDecimals: tokenOut.decimals,
-        tokenInUsd,
-        tokenOutUsd,
-      }),
-    [amountIn, tokenIn.decimals, tokenInUsd, tokenOut.decimals, tokenOutUsd]
+  const {
+    quote,
+    error: quoteError,
+    loading: quoteLoading,
+    refresh,
+  } = useRffQuote(
+    {
+      tokenIn: tokenIn.address as Address,
+      tokenOut: tokenOut.address as Address,
+      amountIn,
+    },
+    open && !!config && !requestId,
+    turnstile.getToken
   );
-  const oracleQuoteIsFresh = isRffOracleQuoteFresh(
-    oraclePrices?.fetchedAt,
-    Date.now()
-  );
-  const quoteLoading = amountIn > 0n && oracleLoading;
 
   const balanceIsEnough =
     amountIn > 0n &&
@@ -206,12 +156,12 @@ const RffRequestDialog: React.FC<Props> = ({
     expectedChainId: config?.chainId,
   });
 
-  const quoteIsCurrent = quotedAmountOut > 0n && oracleQuoteIsFresh;
+  const quoteIsCurrent = isQuoteFresh(quote);
   const minAmountOut = quoteIsCurrent
-    ? minimumAmountOut(quotedAmountOut, DEFAULT_SLIPPAGE_BPS)
+    ? minimumAmountOut(quote.amountOut, RFF_SLIPPAGE_BPS)
     : 0n;
   const formatTokenAmount = (value: bigint) =>
-    tokenOut.fromBlockchain(value).toHuman('short');
+    displayFullBN(tokenOut.fromBlockchain(value), 6);
 
   const handleTokenSelected = useCallback(
     (selected: Set<TokenInstance>) => {
@@ -228,7 +178,14 @@ const RffRequestDialog: React.FC<Props> = ({
   );
 
   const handleSubmit = async () => {
-    if (!account || !signer || !config || amountIn <= 0n) return;
+    if (
+      !account ||
+      !signer ||
+      !config ||
+      amountIn <= 0n ||
+      !isQuoteFresh(quote)
+    )
+      return;
     setSubmitError(null);
     setSubmitting(true);
     try {
@@ -241,19 +198,17 @@ const RffRequestDialog: React.FC<Props> = ({
           (await signer.signMessage(message)) as Hex,
         getTurnstileToken: turnstile.getToken,
       });
-      if (!isRffOracleQuoteFresh(oraclePrices?.fetchedAt, Date.now())) {
-        throw new Error('Oracle prices are refreshing. Please try again.');
-      }
-      if (!quoteIsCurrent) throw new Error('Oracle prices are still loading.');
+      // Keep the user-reviewed quote fixed across both wallet prompts.
+      if (!isQuoteFresh(quote)) return;
 
       const request = buildRffRequest({
         requester: account as Address,
         recipient: recipient as Address,
         tokenIn: tokenIn.address as Address,
         requestedAmountIn: amountIn,
-        quotedAmountOut,
+        quotedAmountOut: quote.amountOut,
         sourceMode,
-        slippageBps: DEFAULT_SLIPPAGE_BPS,
+        slippageBps: RFF_SLIPPAGE_BPS,
         nonce: randomRffNonce(),
         nowSeconds: Math.floor(Date.now() / 1_000),
       });
@@ -269,12 +224,9 @@ const RffRequestDialog: React.FC<Props> = ({
         typedData.types as unknown as Record<string, ethers.TypedDataField[]>,
         typedData.message
       )) as Hex;
+      if (!isQuoteFresh(quote)) return;
       const turnstileToken = await turnstile.getToken();
-      if (!isRffOracleQuoteFresh(oraclePrices?.fetchedAt, Date.now())) {
-        throw new Error(
-          'Oracle prices expired while signing. Please review the refreshed estimate and try again.'
-        );
-      }
+      if (!isQuoteFresh(quote)) return;
       const response = await rffApi.createRequest(
         request,
         signature,
@@ -299,9 +251,8 @@ const RffRequestDialog: React.FC<Props> = ({
     amountIn > 0n &&
     balanceIsEnough &&
     recipientIsValid &&
-    quoteIsCurrent &&
-    approval.isApproved &&
-    !quoteLoading;
+    minAmountOut > 0n &&
+    approval.isApproved;
 
   return (
     <>
@@ -362,13 +313,14 @@ const RffRequestDialog: React.FC<Props> = ({
                     variant="text"
                     size="small"
                     onClick={() => setAmount(tokenBalance.toFixed())}
-                    disabled={tokenBalance.lte(0)}
+                    disabled={submitting || tokenBalance.lte(0)}
                     sx={{ minWidth: 0, height: 'auto', p: 0 }}
                   >
                     Max
                   </Button>
                 </Stack>
                 <TextField
+                  disabled={submitting}
                   value={amount}
                   onChange={(event) => setAmount(event.target.value)}
                   placeholder="0"
@@ -388,7 +340,9 @@ const RffRequestDialog: React.FC<Props> = ({
                       <TokenAdornment
                         token={tokenIn}
                         balanceFrom={source}
-                        onClick={() => setSelectorOpen(true)}
+                        onClick={() => {
+                          if (!submitting) setSelectorOpen(true);
+                        }}
                       />
                     ),
                   }}
@@ -413,11 +367,18 @@ const RffRequestDialog: React.FC<Props> = ({
                     <Typography color="text.secondary" variant="bodySmall">
                       Estimated output
                     </Typography>
-                    <Typography variant="h4">
+                    <Typography
+                      variant="h4"
+                      title={
+                        quoteIsCurrent
+                          ? tokenOut.fromBlockchain(quote.amountOut).toHuman()
+                          : undefined
+                      }
+                    >
                       {quoteLoading ? (
                         <CircularProgress size={18} />
                       ) : quoteIsCurrent ? (
-                        formatTokenAmount(quotedAmountOut)
+                        formatTokenAmount(quote.amountOut)
                       ) : (
                         '—'
                       )}
@@ -428,7 +389,13 @@ const RffRequestDialog: React.FC<Props> = ({
                 <Divider sx={{ my: 1.25 }} />
                 <Stack direction="row" justifyContent="space-between">
                   <RffMinimumReceivedLabel />
-                  <Typography>
+                  <Typography
+                    title={
+                      quoteIsCurrent
+                        ? tokenOut.fromBlockchain(minAmountOut).toHuman()
+                        : undefined
+                    }
+                  >
                     {quoteIsCurrent
                       ? `${formatTokenAmount(minAmountOut)} ${tokenOut.symbol}`
                       : '—'}
@@ -436,7 +403,9 @@ const RffRequestDialog: React.FC<Props> = ({
                 </Stack>
                 <Stack direction="row" justifyContent="space-between">
                   <Typography color="text.secondary">Slippage</Typography>
-                  <Typography>1.0%</Typography>
+                  <Typography>
+                    {(RFF_SLIPPAGE_BPS / 100).toFixed(1)}%
+                  </Typography>
                 </Stack>
                 <Stack direction="row" justifyContent="space-between">
                   <Typography color="text.secondary">Destination</Typography>
@@ -465,6 +434,7 @@ const RffRequestDialog: React.FC<Props> = ({
                 <Collapse in={advanced}>
                   <Stack gap={1.5} pt={1}>
                     <TextField
+                      disabled={submitting}
                       label="Recipient"
                       value={recipient}
                       onChange={(event) => setRecipient(event.target.value)}
@@ -487,11 +457,28 @@ const RffRequestDialog: React.FC<Props> = ({
               </Box>
 
               <div ref={turnstile.containerRef} />
-              {configError || oracleError || submitError || approval.error ? (
+              {quoteError && (
+                <Alert
+                  severity="warning"
+                  action={
+                    <Button
+                      color="inherit"
+                      disabled={submitting}
+                      onClick={() => {
+                        setSubmitError(null);
+                        refresh();
+                      }}
+                    >
+                      Refresh quote
+                    </Button>
+                  }
+                >
+                  {quoteError.message}
+                </Alert>
+              )}
+              {configError || submitError || approval.error ? (
                 <Alert severity="error">
-                  {errorMessage(
-                    configError || oracleError || submitError || approval.error
-                  )}
+                  {errorMessage(configError || submitError || approval.error)}
                 </Alert>
               ) : null}
 

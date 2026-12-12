@@ -5,9 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import theme from '~/components/App/muiTheme';
-import RffRequestInfo, {
-  RffMinimumReceivedLabel,
-} from './RffRequestInfo';
+import RffRequestInfo, { RffMinimumReceivedLabel } from './RffRequestInfo';
 
 describe('RffRequestInfo', () => {
   it('describes the RFF intent and links to the EBIP', () => {
@@ -20,9 +18,7 @@ describe('RffRequestInfo', () => {
       </ThemeProvider>
     );
 
-    expect(
-      screen.getByText(/submit an intent to swap bean/i)
-    ).toBeTruthy();
+    expect(screen.getByText(/submit an intent to swap bean/i)).toBeTruthy();
     expect(
       screen.getByRole('link', { name: 'See EBIP →' }).getAttribute('href')
     ).toBe('https://example.com/ebip');
@@ -33,7 +29,7 @@ describe('RffRequestInfo', () => {
     );
   });
 
-  it('explains the executable amount beside Minimum received', async () => {
+  it('explains the minimum and partial fills', async () => {
     render(
       <ThemeProvider theme={theme}>
         <RffMinimumReceivedLabel />
@@ -41,12 +37,12 @@ describe('RffRequestInfo', () => {
     );
 
     fireEvent.mouseOver(
-      screen.getByRole('button', { name: 'How the fill amount is determined' })
+      screen.getByRole('button', { name: 'How the minimum is calculated' })
     );
 
     expect(
       await screen.findByText(
-        /minimum of: 1\) the requested RFF amount, 2\) the approved amount, and 3\) the user’s total selected balance at the time of fill/i
+        /99% of the estimated RFF output.*minimum scales with the amount filled/i
       )
     ).toBeTruthy();
   });
