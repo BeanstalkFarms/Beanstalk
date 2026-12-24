@@ -150,6 +150,8 @@ export class EnrootFarmStep extends FarmStep implements EstimatesGas {
         const depositCrates = balance?.deposited.crates;
 
         prev[token.address] = depositCrates?.filter((crate) => {
+          // Beanstalk reverts an Enroot of a germinating Deposit.
+          if (crate.isGerminating) return false;
           const bdv = getBDV(token).times(crate.amount).toFixed(6, 1);
           return new BigNumber(bdv).gt(crate.bdv);
         });

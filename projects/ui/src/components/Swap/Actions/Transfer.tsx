@@ -477,7 +477,7 @@ const Transfer: FC<{}> = () => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         const tokenIn = values.tokensIn[0];
         const tokenAmount = tokenIn.amount;

@@ -438,7 +438,7 @@ const WithdrawPropProvider: FC<{
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         if (!account) throw new Error('Missing signer');
         if (!siloBalance?.deposits) {
           throw new Error('No balances found');

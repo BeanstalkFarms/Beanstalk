@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link as RouterLink, useParams } from 'react-router-dom';
 import { Box, Card, Container, Stack, Typography, Button } from '@mui/material';
 import SiloActions from '~/components/Silo/Actions';
 import PageHeaderSecondary from '~/components/Common/PageHeaderSecondary';
@@ -256,6 +256,60 @@ const LambdaConvertContent = ({
   );
 };
 
+/**
+ * Unripe Deposits gain BDV through Enroot, which also credits the Grown Stalk
+ * on the added BDV since each Deposit was made (Revitalized Stalk). Updating
+ * them with a Convert would move their stem and forfeit that Stalk.
+ */
+const UnripeUpdateNotice = ({
+  token,
+  handleClose,
+}: Props & {
+  handleClose: () => void;
+}) => (
+  <Module sx={{ width: '100%', maxWidth: '600px', alignSelf: 'center' }}>
+    <ModuleHeader pb={1}>
+      <Row justifyContent="space-between">
+        <Typography variant="h4" fontWeight={FontWeight.bold}>
+          Update Deposits
+        </Typography>
+        <Button
+          variant="outlined-secondary"
+          color="secondary"
+          size="small"
+          endIcon={<CloseIcon fontSize="inherit" />}
+          onClick={handleClose}
+        >
+          Close
+        </Button>
+      </Row>
+    </ModuleHeader>
+    <ModuleContent px={2} pb={2}>
+      <Stack gap={2}>
+        <Typography>
+          {token.symbol} Deposits are updated with Enroot. Enroot raises their
+          BDV and credits the Revitalized Stalk on the added BDV since each
+          Deposit was made. Updating them here would forfeit that Stalk.
+        </Typography>
+        <Typography color="text.secondary">
+          To Enroot, select Claim on the Silo page and keep Revitalized Stalk
+          checked.
+        </Typography>
+        <Button
+          component={RouterLink}
+          to="/silo"
+          variant="contained"
+          color="primary"
+          size="medium"
+          sx={{ alignSelf: 'flex-start' }}
+        >
+          Go to the Silo
+        </Button>
+      </Stack>
+    </ModuleContent>
+  </Module>
+);
+
 // ---------- Containers ----------
 
 const TokenLambdasView = ({ token }: Props) => {
@@ -284,7 +338,13 @@ const TokenLambdasView = ({ token }: Props) => {
           />
         )}
       </Box>
-      {slug === 'lambda' && (
+      {slug === 'lambda' && token.isUnripe && (
+        <UnripeUpdateNotice
+          token={token}
+          handleClose={() => setSlug('token', clear)}
+        />
+      )}
+      {slug === 'lambda' && !token.isUnripe && (
         <LambdaConvertContent
           token={token}
           handleClose={() => setSlug('token', clear)}

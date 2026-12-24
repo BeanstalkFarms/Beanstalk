@@ -211,7 +211,7 @@ const Transfer: FC<{}> = () => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         const to = values.to;
         const fertilizers = [];

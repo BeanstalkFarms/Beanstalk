@@ -5,6 +5,7 @@ import { FormTokenStateNew } from '~/components/Common/Form';
 import useHumidity from '~/hooks/beanstalk/useHumidity';
 import { Action, ActionType, SwapAction } from '~/util/Actions';
 import { useGetLegacyToken } from '../beanstalk/useTokens';
+import useFertilizerOut from '../beanstalk/useFertilizerOut';
 
 export type SummaryData = {
   actions: Action[];
@@ -83,9 +84,12 @@ export default function useFertilizerSummary(
 
   const data = buildSummary();
 
-  data.fert = data.wstETH
+  // The USD value. Beanstalk issues less if the price of Beans rose recently.
+  const maxFert = data.wstETH
     .multipliedBy(wstETHPrice.toHuman())
     .dp(0, BigNumber.ROUND_DOWN);
+  const fertOut = useFertilizerOut(data.wstETH, wstETHPrice);
+  data.fert = fertOut ? BigNumber.min(fertOut, maxFert) : maxFert;
 
   data.actions.push({
     type: ActionType.BUY_FERTILIZER,
@@ -98,5 +102,5 @@ export default function useFertilizerSummary(
     amountOut: humidity.plus(1).times(data.fert),
   });
 
-  return data;
+  return { ...data, maxFert };
 }

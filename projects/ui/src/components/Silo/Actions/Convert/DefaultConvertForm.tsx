@@ -27,15 +27,22 @@ import TxnAccordion from '~/components/Common/TxnAccordion';
 import AdditionalTxnsAccordion from '~/components/Common/Form/FormTxn/AdditionalTxnsAccordion';
 import useFarmerFormTxnsActions from '~/hooks/farmer/form-txn/useFarmerFormTxnActions';
 import AddPlantTxnToggle from '~/components/Common/Form/FormTxn/AddPlantTxnToggle';
-import { FormTxn, ConvertFarmStep } from '~/lib/Txn';
+import { FormTxn, ConvertFarmStep, MaxConvert } from '~/lib/Txn';
 import StatHorizontal from '~/components/Common/StatHorizontal';
 import { BeanstalkPalette, FontSize } from '~/components/App/muiTheme';
 import { AppState } from '~/state';
 import { useCalcWellHasMinReserves } from '~/hooks/beanstalk/useCalcWellHasMinReserves';
 import { ConvertQuoteHandlerParams, BaseConvertFormProps } from './types';
+import useMaxConvert from './useMaxConvert';
+import {
+  unripeWellNearMaxMessage,
+  unripeWellZeroMaxMessage,
+} from './unripeWellConvert';
 
 interface Props extends BaseConvertFormProps {
   conversion: ConvertDetails;
+  /** See `useMovedWellLoss`. */
+  movedWellLoss?: number;
   handleQuote: QuoteHandlerWithParams<ConvertQuoteHandlerParams>;
 }
 
@@ -50,6 +57,7 @@ export const DefaultConvertForm: FC<Props> = ({
   isSubmitting,
   setFieldValue,
   conversion,
+  movedWellLoss = 0,
 }) => {
   const calcHasMinReserves = useCalcWellHasMinReserves();
 
@@ -63,10 +71,6 @@ export const DefaultConvertForm: FC<Props> = ({
     (_state) => _state._bean.unripe
   );
 
-  const isChoppingLP =
-    isChopping &&
-    values.tokens[0].token.symbol === sdk.tokens.UNRIPE_BEAN_WSTETH.symbol;
-
   const plantCrate = plantAndDoX?.crate?.bn;
 
   /// Extract values from form state
@@ -76,6 +80,9 @@ export const DefaultConvertForm: FC<Props> = ({
   const amountOut = values.tokens[0].amountOut; // amount of to token
   const maxAmountIn = values.maxAmountIn;
   const hasMinReserves = calcHasMinReserves(tokenOut);
+  // Between Unripe Beans and Unripe LP, through the BEANwstETH Well.
+  const isUnripeWellConvert =
+    !!tokenOut && ConvertFarmStep.isUnripeWellConvert(sdk, tokenIn, tokenOut);
 
   const canConvert = (maxAmountIn?.gt(0) && hasMinReserves) || false;
 
@@ -103,8 +110,8 @@ export const DefaultConvertForm: FC<Props> = ({
   let bdvOut: BigNumber; // the BDV received after re-depositing `amountOut` of `tokenOut`.
   let bdvIn: BigNumber; // BDV of amountIn.
   let depositsBDV: BigNumber; // BDV of the deposited crates.
-  let deltaBDV: BigNumber | undefined; // the change in BDV during the convert. should always be >= 0.
-  let deltaStalk; // the change in Stalk during the convert. should always be >= 0.
+  let deltaBDV: BigNumber | undefined; // the change in BDV during the convert. only < 0 with a `movedWellLoss`.
+  let deltaStalk; // the change in Stalk during the convert, with the Grown Stalk lost. only < 0 with a `movedWellLoss`.
   let deltaSeedsPerBDV; // change in seeds per BDV for this pathway. ex: bean (2 seeds) -> bean:3crv (4 seeds) = +2 seeds.
   let deltaSeeds; // the change in seeds during the convert.
 
@@ -134,11 +141,17 @@ export const DefaultConvertForm: FC<Props> = ({
       bdvOut = getBDV(tokenOut).times(amountOut || ZERO_BN);
       bdvIn = getBDV(tokenIn).times(totalAmountIn || ZERO_BN);
       depositsBDV = transform(conversion.bdv.abs(), 'bnjs');
-      deltaBDV = MaxBN(bdvOut.minus(depositsBDV), ZERO_BN);
-      deltaStalk = MaxBN(
-        tokenValueToBN(tokenOut.getStalk(bnToTokenValue(tokenOut, deltaBDV))),
+      deltaBDV = MaxBN(
+        bdvOut.minus(depositsBDV),
+        depositsBDV.times(-movedWellLoss)
+      );
+      const grownStalk = conversion.crates.reduce(
+        (sum, crate) => sum.plus(tokenValueToBN(crate.stalk.grown)),
         ZERO_BN
       );
+      deltaStalk = tokenValueToBN(
+        tokenOut.getStalk(bnToTokenValue(tokenOut, deltaBDV))
+      ).minus(grownStalk.times(movedWellLoss));
       deltaSeedsPerBDV = tokenOut
         .getSeeds()
         .sub(tokenValueToBN(tokenIn.getSeeds()).toNumber());
@@ -177,7 +190,10 @@ export const DefaultConvertForm: FC<Props> = ({
 
   function showOutputBDV() {
     if (isChopping) return bdvOut || ZERO_BN;
-    return MaxBN(depositsBDV || ZERO_BN, bdvOut || ZERO_BN);
+    return MaxBN(
+      (depositsBDV || ZERO_BN).times(1 - movedWellLoss),
+      bdvOut || ZERO_BN
+    );
   }
 
   /// When a new output token is selected, reset maxAmountIn.
@@ -202,32 +218,36 @@ export const DefaultConvertForm: FC<Props> = ({
 
   /// When `tokenIn` or `tokenOut` changes, refresh the
   /// max amount that the user can input of `tokenIn`.
+  /// Between Unripe Beans and Unripe LP it is refreshed on a timer as well,
+  /// except while a Convert is being submitted. See `useMaxConvert`.
   /// FIXME: flash when clicking convert tab
-  useEffect(() => {
-    (async () => {
-      if (tokenOut) {
-        const maxAmount = await ConvertFarmStep.getMaxConvert(
-          sdk,
-          tokenIn,
-          tokenOut
-        );
-        const _maxAmountIn = tokenValueToBN(maxAmount);
-        setFieldValue('maxAmountIn', _maxAmountIn);
+  const handleMaxConvert = useCallback(
+    ({ maxAmountIn: maxAmount, zeroMaxReason }: MaxConvert) => {
+      const _maxAmountIn = tokenValueToBN(maxAmount);
+      setFieldValue('zeroMaxReason', zeroMaxReason);
+      setFieldValue('maxAmountIn', _maxAmountIn);
 
-        const _maxAmountInStr = tokenIn.amount(_maxAmountIn.toString());
-        console.debug('[Convert][maxAmountIn]: ', _maxAmountInStr);
+      const _maxAmountInStr = tokenIn.amount(_maxAmountIn.toString());
+      console.debug('[Convert][maxAmountIn]: ', _maxAmountInStr);
 
-        // Figure out if we're chopping
-        const chopping =
-          (tokenIn.address === sdk.tokens.UNRIPE_BEAN.address &&
-            tokenOut?.address === sdk.tokens.BEAN.address) ||
-          (tokenIn.address === sdk.tokens.UNRIPE_BEAN_WSTETH.address &&
-            tokenOut?.address === sdk.tokens.BEAN_WSTETH_WELL_LP.address);
+      // Figure out if we're chopping
+      const chopping =
+        (tokenIn.address === sdk.tokens.UNRIPE_BEAN.address &&
+          tokenOut?.address === sdk.tokens.BEAN.address) ||
+        (tokenIn.address === sdk.tokens.UNRIPE_BEAN_WSTETH.address &&
+          tokenOut?.address === sdk.tokens.BEAN_WSTETH_WELL_LP.address);
 
-        setIsChopping(chopping);
-      }
-    })();
-  }, [sdk, setFieldValue, tokenIn, tokenOut]);
+      setIsChopping(chopping);
+    },
+    [sdk, setFieldValue, tokenIn, tokenOut]
+  );
+  useMaxConvert(
+    sdk,
+    tokenIn,
+    tokenOut,
+    isUnripeWellConvert && isSubmitting,
+    handleMaxConvert
+  );
 
   const quoteHandlerParams = useMemo(
     () => ({
@@ -245,6 +265,13 @@ export const DefaultConvertForm: FC<Props> = ({
   );
 
   const getConvertWarning = () => {
+    // Between Unripe Beans and Unripe LP the maximum is also 0 while these
+    // Converts are paused, and while the Well's price is far from its average.
+    const unripeWellMessage =
+      isUnripeWellConvert &&
+      unripeWellZeroMaxMessage(values.zeroMaxReason, tokenIn, tokenOut!);
+    if (unripeWellMessage) return unripeWellMessage;
+
     let pool = tokenIn.isLP ? tokenIn.symbol : tokenOut!.symbol;
     if (tokenOut && !tokenOut.equals(sdk.tokens.BEAN_CRV3_LP)) {
       pool += ' Well';
@@ -395,7 +422,16 @@ export const DefaultConvertForm: FC<Props> = ({
                     <>
                       Converting will increase the BDV of your Deposit by{' '}
                       {displayFullBN(deltaBDV || ZERO_BN, 6)}
-                      {deltaBDV?.gt(0) ? ', resulting in a gain of Stalk' : ''}.
+                      {movedWellLoss > 0
+                        ? ', but your Deposit will lose Grown Stalk'
+                        : ', resulting in a gain of Stalk'}
+                      .
+                    </>
+                  ) : movedWellLoss > 0 ? (
+                    <>
+                      Converting now will decrease the{' '}
+                      {deltaBDV?.lt(0) ? 'BDV and ' : ''}Grown Stalk of your
+                      Deposit.
                     </>
                   ) : (
                     <>
@@ -424,14 +460,44 @@ export const DefaultConvertForm: FC<Props> = ({
             </TokenOutput>
 
             {/* Warnings */}
+            {movedWellLoss > 0 ? (
+              <Box>
+                <WarningAlert>
+                  The price in the{' '}
+                  {tokenIn.isLP ? tokenIn.symbol : tokenOut.symbol} Well moved
+                  in the last minutes. This Convert would lose about{' '}
+                  {displayFullBN(new BigNumber(movedWellLoss * 100), 2, 2)}% of
+                  the Grown Stalk
+                  {deltaBDV?.lt(0)
+                    ? ` and ${displayFullBN(
+                        deltaBDV.div(depositsBDV!).times(-100),
+                        2,
+                        2
+                      )}% of the BDV`
+                    : ''}{' '}
+                  of your Deposit. If the price stays where it is, this goes
+                  away by itself, usually within a few minutes.
+                </WarningAlert>
+              </Box>
+            ) : null}
             {maxAmountUsed && maxAmountUsed.gt(0.9) ? (
               <Box>
                 <WarningAlert>
-                  You are converting{' '}
-                  {displayFullBN(maxAmountUsed.times(100), 4, 0)}% of the way to
-                  the peg. When Converting all the way to the peg, the Convert
-                  may fail due to a small amount of slippage in the direction of
-                  the peg.
+                  {isUnripeWellConvert ? (
+                    unripeWellNearMaxMessage(
+                      maxAmountUsed,
+                      maxAmountIn,
+                      tokenIn
+                    )
+                  ) : (
+                    <>
+                      You are converting{' '}
+                      {displayFullBN(maxAmountUsed.times(100), 4, 0)}% of the
+                      way to the peg. When Converting all the way to the peg,
+                      the Convert may fail due to a small amount of slippage in
+                      the direction of the peg.
+                    </>
+                  )}
                 </WarningAlert>
               </Box>
             ) : null}
@@ -499,12 +565,6 @@ export const DefaultConvertForm: FC<Props> = ({
               }}
             />
           </Box>
-        )}
-        {isChoppingLP && (
-          <WarningAlert>
-            You can get more value by converting to{' '}
-            {sdk.tokens.UNRIPE_BEAN.symbol} first.
-          </WarningAlert>
         )}
 
         {/* Submit */}

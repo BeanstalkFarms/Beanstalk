@@ -433,7 +433,7 @@ const CreateOrderProvider: FC<{}> = () => {
       const Bean = sdk.tokens.BEAN;
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         if (!account) {
           throw new Error('Signer required');

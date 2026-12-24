@@ -29,6 +29,7 @@ import useBasinStats from "src/wells/useBasinStats";
 import { useBeanstalkSiloAPYs } from "src/wells/useBeanstalkSiloAPYs";
 import { useWellLPTokenPrice } from "src/wells/useWellLPTokenPrice";
 import { useWells } from "src/wells/useWells";
+import { getWellAllowlist } from "src/wells/wellAllowlist";
 import { useWellFunctionNames } from "src/wells/wellFunction/useWellFunctionNames";
 
 export const Wells = () => {
@@ -46,7 +47,18 @@ export const Wells = () => {
 
   const { data: wellFnNames, isLoading: wellNamesLoading } = useWellFunctionNames(wells);
 
-  const tableData = makeTableData(sdk, wells, wellStats, tokenPrices);
+  const wellAllowlist = getWellAllowlist(sdk);
+  const isListed = (well: Well) => wellAllowlist.has(well.address.toLowerCase());
+
+  const tableData = makeTableData(sdk, wells?.filter(isListed), wellStats, tokenPrices);
+  const unlistedWells = (wells ?? []).filter((well) => !isListed(well));
+  const visibleUnlistedWells =
+    tab === 0
+      ? unlistedWells
+      : unlistedWells.filter((well) => getPositionWithWell(well)?.total.gt(0));
+
+  const getPriceFnName = (well: Well) =>
+    well.wellFunction?.name || wellFnNames?.[well.wellFunction?.address || ""];
 
   const loading = useLagLoading(
     isLoading ||
@@ -60,6 +72,32 @@ export const Wells = () => {
   if (error && !chainErrExists) {
     return <Error message={error?.message} errorOnly />;
   }
+
+  const tableHead =
+    tab === 0 ? (
+      <THead>
+        <TableRow>
+          <DesktopHeader>Well</DesktopHeader>
+          <DesktopHeader>Well Function</DesktopHeader>
+          <DesktopHeader align="right">Yield</DesktopHeader>
+          <DesktopHeader align="right">Total Liquidity</DesktopHeader>
+          <DesktopHeader align="right">Price</DesktopHeader>
+          <DesktopHeader align="right">24H Volume</DesktopHeader>
+          <DesktopHeader align="right">Reserves</DesktopHeader>
+          <MobileHeader>Wells</MobileHeader>
+        </TableRow>
+      </THead>
+    ) : (
+      <THead>
+        <TableRow>
+          <DesktopHeader>My Positions</DesktopHeader>
+          <DesktopHeader align="right">My Liquidity</DesktopHeader>
+          <DesktopHeader align="right">USD Value</DesktopHeader>
+          <MobileHeader>My Liquidity Positions</MobileHeader>
+          <MobileHeader align="right">USD Value</MobileHeader>
+        </TableRow>
+      </THead>
+    );
 
   return (
     <Page>
@@ -77,30 +115,7 @@ export const Wells = () => {
         </Item>
       </StyledRow>
       <StyledTable>
-        {tab === 0 ? (
-          <THead>
-            <TableRow>
-              <DesktopHeader>Well</DesktopHeader>
-              <DesktopHeader>Well Function</DesktopHeader>
-              <DesktopHeader align="right">Yield</DesktopHeader>
-              <DesktopHeader align="right">Total Liquidity</DesktopHeader>
-              <DesktopHeader align="right">Price</DesktopHeader>
-              <DesktopHeader align="right">24H Volume</DesktopHeader>
-              <DesktopHeader align="right">Reserves</DesktopHeader>
-              <MobileHeader>All Wells</MobileHeader>
-            </TableRow>
-          </THead>
-        ) : (
-          <THead>
-            <TableRow>
-              <DesktopHeader>My Positions</DesktopHeader>
-              <DesktopHeader align="right">My Liquidity</DesktopHeader>
-              <DesktopHeader align="right">USD Value</DesktopHeader>
-              <MobileHeader>My Liquidity Positions</MobileHeader>
-              <MobileHeader align="right">USD Value</MobileHeader>
-            </TableRow>
-          </THead>
-        )}
+        {tableHead}
         <TBody>
           {loading || !tableData.length || chainErrExists ? (
             <>
@@ -128,14 +143,11 @@ export const Wells = () => {
               ) : (
                 tableData?.map(({ well, baseTokenPrice, liquidityUSD, targetVolume }, index) => {
                   if (tab === 0) {
-                    const priceFnName =
-                      well.wellFunction?.name || wellFnNames?.[well.wellFunction?.address || ""];
-
                     return (
                       <WellDetailRow
                         well={well}
                         liquidity={liquidityUSD}
-                        functionName={priceFnName}
+                        functionName={getPriceFnName(well)}
                         price={baseTokenPrice}
                         volume={targetVolume}
                         key={`well-detail-row-${well.address}-${index}`}
@@ -157,6 +169,42 @@ export const Wells = () => {
           )}
         </TBody>
       </StyledTable>
+      {/*
+       * Unlisted Wells report their own reserves and token names, so do not show a dollar
+       * value for them or sort by it.
+       */}
+      {!loading && !chainErrExists && visibleUnlistedWells.length > 0 && (
+        <>
+          <UnlistedNote>
+            <b>Unverified Wells.</b> Anyone can create a Well, and its tokens can copy the name of a
+            real token. Check the addresses before you use one.
+          </UnlistedNote>
+          <StyledTable>
+            {tableHead}
+            <TBody>
+              {visibleUnlistedWells.map((well) =>
+                tab === 0 ? (
+                  <WellDetailRow
+                    well={well}
+                    liquidity={undefined}
+                    functionName={getPriceFnName(well)}
+                    price={undefined}
+                    volume={undefined}
+                    key={`well-detail-row-${well.address}`}
+                  />
+                ) : (
+                  <MyWellPositionRow
+                    well={well}
+                    position={getPositionWithWell(well)}
+                    prices={undefined}
+                    key={`My-liquidity-row-${well.address}`}
+                  />
+                )
+              )}
+            </TBody>
+          </StyledTable>
+        </>
+      )}
       <MobileBottomNudge />
     </Page>
   );
@@ -350,6 +398,14 @@ const NoLPRowMobile = styled.td`
 const NoLPMessage = styled.div`
   display: flex;
   justify-content: center;
+  color: #4b5563;
+
+  @media (max-width: ${size.mobile}) {
+    font-size: 14px;
+  }
+`;
+
+const UnlistedNote = styled.div`
   color: #4b5563;
 
   @media (max-width: ${size.mobile}) {

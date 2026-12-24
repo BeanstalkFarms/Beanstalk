@@ -21,6 +21,9 @@ const TokenDepositsOverview = ({ token }: Props) => {
   const { balances, setSlug } = useTokenDepositsContext();
   const { BEAN } = useTokens();
   const isBEAN = token.equals(BEAN);
+  // Unripe Deposits are updated with Enroot, which also credits the Grown Stalk
+  // on the added BDV. A Convert would forfeit it.
+  const canUpdateDeposits = !isBEAN && !token.isUnripe;
 
   const amount = new BigNumber((balances?.amount || TokenValue.ZERO).toHuman());
 
@@ -69,7 +72,7 @@ const TokenDepositsOverview = ({ token }: Props) => {
               Deposits
             </Typography>
           </Button>
-          {!isBEAN && (
+          {canUpdateDeposits && (
             <Button
               size="small"
               color="secondary"

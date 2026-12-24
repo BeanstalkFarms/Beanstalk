@@ -399,7 +399,7 @@ const TransferPropProvider: FC<{
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         if (!account) throw new Error('Missing signer');
         if (!values.to) {
           throw new Error('Please enter a valid recipient address.');

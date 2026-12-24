@@ -6,6 +6,7 @@ import { PlantAndDoX } from '~/lib/Txn';
 import useSdk from '~/hooks/sdk';
 import useStemTipForToken from '~/hooks/beanstalk/useStemTipForToken';
 import useFarmerSilo from '~/hooks/farmer/useFarmerSilo';
+import usePlantStem from '~/hooks/farmer/form-txn/usePlantStem';
 
 export default function usePlantAndDoX(): {
   plantAction: PlantAndDoX | undefined;
@@ -17,12 +18,15 @@ export default function usePlantAndDoX(): {
 } {
   const sdk = useSdk();
   const farmerSilo = useFarmerSilo();
-  const beanStem = useStemTipForToken(sdk.tokens.BEAN);
+  const stemTip = useStemTipForToken(sdk.tokens.BEAN);
 
   const earnedBeans = farmerSilo.beans.earned;
 
+  // The Planted Deposit is not at the Stem Tip. Use the Stem `plant()` returns.
+  const plantStem = usePlantStem(earnedBeans.gt(0), stemTip);
+
   return useMemo(() => {
-    if (earnedBeans.lte(0) || !beanStem || beanStem?.lte(0)) {
+    if (earnedBeans.lte(0) || !stemTip || stemTip.lte(0) || !plantStem) {
       return {
         plantAction: undefined,
         earnedBeans,
@@ -34,7 +38,7 @@ export default function usePlantAndDoX(): {
     }
 
     const _earnedBeans = sdk.tokens.BEAN.amount(earnedBeans.toString());
-    const plantAndDoX = new PlantAndDoX(sdk, _earnedBeans, beanStem);
+    const plantAndDoX = new PlantAndDoX(sdk, _earnedBeans, plantStem, stemTip);
 
     return {
       plantAction: plantAndDoX,
@@ -44,5 +48,5 @@ export default function usePlantAndDoX(): {
         bn: plantAndDoX.makePlantCrateBN(),
       },
     };
-  }, [beanStem, earnedBeans, sdk]);
+  }, [plantStem, stemTip, earnedBeans, sdk]);
 }

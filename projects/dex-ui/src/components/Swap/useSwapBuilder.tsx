@@ -5,6 +5,7 @@ import { SwapBuilder } from "@beanstalk/sdk-wells";
 
 import useSdk from "src/utils/sdk/useSdk";
 import { useWells } from "src/wells/useWells";
+import { getWellAllowlist } from "src/wells/wellAllowlist";
 
 const getTokenKey = (token: Token) => {
   const address = token.address || `native:${token.symbol.toLowerCase()}`;
@@ -23,7 +24,7 @@ export const useSwapBuilder = () => {
 
     const loadBuilder = async () => {
       const tokenMap: Record<string, Token> = {};
-      const wellAllowlist = new Set(sdk.pools.getWells().map((well) => well.address.toLowerCase()));
+      const wellAllowlist = getWellAllowlist(sdk);
       const b = new SwapBuilder(sdk.wells, wellAllowlist);
 
       for (const well of wells) {
@@ -57,7 +58,7 @@ export const useSwapBuilder = () => {
     return () => {
       cancelled = true;
     };
-  }, [wells, sdk.pools, sdk.wells, sdk.signer, sdk.tokens.ETH]);
+  }, [wells, sdk]);
 
   return [builder, tokens] as const;
 };

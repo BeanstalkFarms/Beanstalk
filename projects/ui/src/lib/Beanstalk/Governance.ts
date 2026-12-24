@@ -27,6 +27,10 @@ export enum GovProposalType {
 
 export const SNAPSHOT_SPACES = Object.values(GovSpace);
 
+/** Anyone can create a Snapshot space and post proposals to it. Returns true for ours only. */
+export const getIsGovSpace = (spaceId: string | undefined) =>
+  !!spaceId && SNAPSHOT_SPACES.includes(spaceId as GovSpace);
+
 /**
  * Quorum for BIPs and BOPs changed via BIP-47 in the following manner:
  * BIPs: 50% vote for -> Min(50%, (1/3 * 100)% + % votes against)

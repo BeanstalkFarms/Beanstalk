@@ -409,7 +409,7 @@ const FillListingForm: FC<{
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const formData = values.tokens[0];
         const tokenIn = formData.token;
         const amountIn = formData.amount;

@@ -3,6 +3,7 @@ import BigNumber from 'bignumber.js';
 import { FormikHelpers, FormikProps } from 'formik';
 import { FormStateNew, FormTxnsFormState } from '~/components/Common/Form';
 import usePlantAndDoX from '~/hooks/farmer/form-txn/usePlantAndDoX';
+import { UnripeWellZeroMaxReason } from '~/lib/Txn';
 import { FarmerSilo } from '~/state/farmer/silo';
 
 // ---------- FORMIK ----------
@@ -11,6 +12,11 @@ export type ConvertFormValues = FormStateNew & {
     slippage: number;
   };
   maxAmountIn: BigNumber | undefined;
+  /**
+   * Why `maxAmountIn` is 0, for a convert between Unripe Beans and Unripe LP.
+   * Read with `maxAmountIn`, and unset whenever that is more than 0.
+   */
+  zeroMaxReason?: UnripeWellZeroMaxReason;
   tokenOut: Token | undefined;
   pipe: {
     amountOut: BigNumber | undefined;

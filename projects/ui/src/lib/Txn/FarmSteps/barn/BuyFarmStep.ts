@@ -49,7 +49,13 @@ export class BuyFertilizerFarmStep extends FarmStep {
         input: async (_amountInStep) => {
           const amountWstETH =
             this._sdk.tokens.WSTETH.fromBlockchain(_amountInStep);
-          const amountFert = this.getFertFromWstETH(amountWstETH, ethPrice);
+          const amountFert = await BuyFertilizerFarmStep.getFertilizerOut(
+            this._sdk,
+            amountWstETH,
+            ethPrice
+          );
+          // The price of the Well can move until the purchase.
+          const minFert = amountFert.subSlippage(slippage).reDecimal(0);
           const minLP = await this.calculateMinLP(amountWstETH, ethPrice);
 
           return {
@@ -61,7 +67,7 @@ export class BuyFertilizerFarmStep extends FarmStep {
                 'mintFertilizer',
                 [
                   amountWstETH.toBlockchain(), // wstETHAmountIn
-                  amountFert.toBlockchain(), // minFertilizerOut
+                  minFert.toBlockchain(), // minFertilizerOut
                   minLP.subSlippage(slippage).toBlockchain(), // minLPTokensOut (with slippage applied)
                 ]
               ),
@@ -104,11 +110,6 @@ export class BuyFertilizerFarmStep extends FarmStep {
     return this;
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  getFertFromWstETH(amount: TokenValue, wstETHPrice: TokenValue) {
-    return amount.mul(wstETHPrice).reDecimal(0);
-  }
-
   // private methods
 
   /**
@@ -142,6 +143,35 @@ export class BuyFertilizerFarmStep extends FarmStep {
   }
 
   /// Static Methods
+
+  /// The most Fertilizer that `amount` buys: its value in USD. See `getFertilizerOut`.
+  private static getMaxFertilizer(amount: TokenValue, wstETHPrice: TokenValue) {
+    return amount.mul(wstETHPrice).reDecimal(0);
+  }
+
+  /**
+   * The Fertilizer that Beanstalk issues for `amount` of wstETH now. It is less than the USD value if the
+   * price of Beans in the Barn Raise Well is above where it was in the last 12 Seasons or so.
+   *
+   * A contract without `getFertilizerOut` issues the USD value.
+   */
+  public static async getFertilizerOut(
+    sdk: BeanstalkSDK,
+    amount: TokenValue,
+    wstETHPrice: TokenValue
+  ): Promise<TokenValue> {
+    const max = BuyFertilizerFarmStep.getMaxFertilizer(amount, wstETHPrice);
+    if (max.lte(0)) return max;
+    try {
+      const { fertilizerAmountOut } =
+        await sdk.contracts.beanstalk.getFertilizerOut(amount.toBlockchain());
+      const out = TokenValue.fromBlockchain(fertilizerAmountOut, 0);
+      return out.lt(max) ? out : max;
+    } catch (err) {
+      if (String(err).includes('Function does not exist')) return max;
+      throw err;
+    }
+  }
 
   public static async getAmountOut(
     sdk: BeanstalkSDK,
