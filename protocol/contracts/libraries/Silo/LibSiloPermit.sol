@@ -203,6 +203,11 @@ library LibSiloPermit {
         address token,
         uint256 amount
     ) external {
+        // An operator set with {ApprovalFacet.setApprovalForAll} can transfer any of the owner's
+        // Deposits, as the ERC-1155 standard requires.
+        AppStorage storage s = LibAppStorage.diamondStorage();
+        if (s.accts[owner].isApprovedForAll[spender]) return;
+
         uint256 currentAllowance = depositAllowance(owner, spender, token);
         if (currentAllowance != type(uint256).max) {
             require(currentAllowance >= amount, "Silo: insufficient allowance");

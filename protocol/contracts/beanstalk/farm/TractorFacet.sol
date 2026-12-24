@@ -10,6 +10,7 @@ import {LibBytes} from "../../libraries/LibBytes.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 
 import {LibTractor} from "../../libraries/LibTractor.sol";
+import {LibEth} from "../../libraries/Token/LibEth.sol";
 import {AdvancedFarmCall, LibFarm} from "../../libraries/LibFarm.sol";
 import {LibBytes} from "contracts/libraries/LibBytes.sol";
 import {LibDiamond} from "contracts/libraries/LibDiamond.sol";
@@ -86,6 +87,11 @@ contract TractorFacet is Invariable, ReentrancyGuard {
     function publishRequisition(
         LibTractor.Requisition calldata requisition
     ) external fundsSafu noNetFlow noSupplyChange verifyRequisition(requisition) nonReentrant {
+        require(
+            LibTractor._getBlueprintNonce(requisition.blueprintHash) <
+                requisition.blueprint.maxNonce,
+            "TractorFacet: maxNonce reached"
+        );
         emit PublishRequisition(requisition);
     }
 
@@ -137,11 +143,13 @@ contract TractorFacet is Invariable, ReentrancyGuard {
             );
         }
 
+        uint256 outer = LibEth.enter();
         results = new bytes[](calls.length);
         for (uint256 i = 0; i < calls.length; ++i) {
             require(calls[i].callData.length != 0, "Tractor: empty AdvancedFarmCall");
             results[i] = LibFarm._advancedFarm(calls[i], results);
         }
+        LibEth.restore(outer);
         emit Tractor(msg.sender, requisition.blueprintHash);
     }
 

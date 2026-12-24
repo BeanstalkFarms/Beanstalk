@@ -24,10 +24,16 @@ library LibChainlinkOracle {
     // timeout for Oracles with a 1 day heartbeat.
     uint256 constant FOUR_DAY_TIMEOUT = 345600;
 
+    // The most rounds read in a single TWAP. The lookback of a Sunrise is the time since the last
+    // Sunrise, so without a limit a Sunrise after a long pause could run out of gas. The ETH/USD
+    // and BTC/USD feeds on Arbitrum update about 110 times an hour at most (e.g. 2025-10-10).
+    uint256 internal constant MAX_TWAP_ROUNDS = 300;
+
     struct TwapVariables {
         uint256 cumulativePrice;
         uint256 endTimestamp;
         uint256 lastTimestamp;
+        uint256 rounds;
     }
 
     /**
@@ -170,7 +176,14 @@ library LibChainlinkOracle {
                 t.lastTimestamp = block.timestamp;
                 // Loop through previous rounds and compute cumulative sum until
                 // a round at least `lookback` seconds ago is reached.
-                while (timestamp > t.endTimestamp) {
+                // Proxy round IDs are `(phaseId << 64) | aggregatorRoundId`, and the aggregator
+                // round restarts at 1 when the proxy moves to a new aggregator. There is no
+                // earlier round in the same phase, so the walk stops at the first round of a
+                // phase and that round's price is extended back to the start of the lookback,
+                // the same as when no round falls inside the lookback.
+                while (timestamp > t.endTimestamp && uint64(roundId) > 1) {
+                    // Return a price of 0 (failure) rather than run out of gas.
+                    if (++t.rounds > MAX_TWAP_ROUNDS) return 0;
                     // if token decimals is greater than 0, return the TOKEN2/TOKEN1 price instead (i.e invert the price).
                     if (tokenDecimals > 0) {
                         answer = int256((10 ** (tokenDecimals + decimals)) / (uint256(answer)));

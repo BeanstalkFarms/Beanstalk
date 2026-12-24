@@ -2,7 +2,7 @@ const { expect } = require("chai");
 const { deploy } = require("../../scripts/deploy.js");
 const { setEthUsdcPrice, setEthUsdChainlinkPrice, printPrices } = require("../../utils/oracle.js");
 const { getBean, getAllBeanstalkContracts } = require("../../utils/contracts");
-const { setRecapitalizationParams } = require("./utils/testHelpers.js");
+const { setRecapitalizationParams, syncPump, useMockPump } = require("./utils/testHelpers.js");
 const {
   initContracts,
   signRequisition,
@@ -36,6 +36,24 @@ let publisher, operator, user;
 let advancedFarmCalls;
 
 // TODO remove old convert tractor test
+
+// Returns the AddDeposit events that a transaction emitted for `token`.
+async function addedDeposits(tx, token) {
+  const receipt = await tx.wait();
+  const iface = new ethers.utils.Interface([
+    "event AddDeposit(address indexed account, address indexed token, int96 stem, uint256 amount, uint256 bdv)"
+  ]);
+  return receipt.logs
+    .map((log) => {
+      try {
+        return iface.parseLog(log);
+      } catch (e) {
+        return undefined;
+      }
+    })
+    .filter((e) => e && e.args.token.toLowerCase() == token.toLowerCase())
+    .map((e) => e.args);
+}
 
 describe("Tractor", function () {
   before(async function (verbose = false) {
@@ -161,6 +179,14 @@ describe("Tractor", function () {
     it("should publish blueprint", async function () {
       await signRequisition(this.requisition, publisher);
       await this.tractorFacet.connect(publisher).publishRequisition(this.requisition);
+    });
+
+    it("should fail when the blueprint can no longer run", async function () {
+      await signRequisition(this.requisition, publisher);
+      await this.tractorFacet.connect(publisher).cancelBlueprint(this.requisition);
+      await expect(
+        this.tractorFacet.connect(publisher).publishRequisition(this.requisition)
+      ).to.be.revertedWith("TractorFacet: maxNonce reached");
     });
   });
 
@@ -449,10 +475,6 @@ describe("Tractor", function () {
       deposit = await this.siloGettersFacet.getDeposit(publisher.address, this.unripeLP.address, 0);
       expect(deposit[0], "initial publisher urLP deposit amount").to.eq("0");
       expect(deposit[1], "initial publisher urLP deposit BDV").to.eq("0");
-
-      //  This is the stem that results from conversions. Stem manually retrieved from logs.
-      this.urBeanToUrLpDepositStem = 5307615;
-      this.urBeanToUrLpToUrBeanStem = 5585937;
     });
 
     afterEach(async function () {
@@ -460,6 +482,8 @@ describe("Tractor", function () {
     });
 
     it("Convert urBean to urLP", async function () {
+      // Unripe Well converts are limited by the Well's capped reserves.
+      await useMockPump();
       [advancedFarmCalls, this.blueprint.operatorPasteInstrs] = await draftConvertUrBeanToUrLP(
         to6("20"),
         // RATIO_FACTOR.div(10)
@@ -480,7 +504,9 @@ describe("Tractor", function () {
         [0]
       );
 
-      await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      const tx = await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      const [added] = await addedDeposits(tx, this.unripeLP.address);
+      this.urBeanToUrLpDepositStem = added.stem;
 
       // Confirm final state.
       expect(
@@ -518,10 +544,13 @@ describe("Tractor", function () {
         this.urBeanToUrLpDepositStem
       );
       expect(deposit[0], "mid publisher urLP deposit amount").to.gt("0");
-      expect(deposit[1], "mid publisher urLP deposit BDV").to.gt(to6("200"));
+      // Pro rata, the urLP's own BDV is below the urBEAN's, so the Deposit keeps the old BDV.
+      expect(deposit[1], "mid publisher urLP deposit BDV").to.eq(to6("200"));
     });
 
     it("Generalized UR convert", async function () {
+      // Unripe Well converts are limited by the Well's capped reserves.
+      await useMockPump();
       [advancedFarmCalls, this.blueprint.operatorPasteInstrs] = await draftConvert(
         to6("20"),
         // RATIO_FACTOR.div(2), // minUrLpPerUrBeanRatio = 50%
@@ -543,7 +572,8 @@ describe("Tractor", function () {
         ["int96", "uint8"], // stem, convertKind
         [0, ConvertKind.UNRIPE_BEANS_TO_LP]
       );
-      await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      let tx = await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      this.urBeanToUrLpDepositStem = (await addedDeposits(tx, this.unripeLP.address))[0].stem;
 
       // Confirm mid state.
       expect(
@@ -580,19 +610,22 @@ describe("Tractor", function () {
         this.urBeanToUrLpDepositStem
       );
       expect(deposit[0], "mid publisher urLP deposit amount").to.gt("1");
-      expect(deposit[1], "mid publisher urLP deposit BDV").to.gt(to6("200"));
+      // Pro rata, the urLP's own BDV is below the urBEAN's, so the Deposit keeps the old BDV.
+      expect(deposit[1], "mid publisher urLP deposit BDV").to.eq(to6("200"));
 
       // Make P < 1.
       await this.well
         .connect(owner)
         .addLiquidity([to6("3000000"), to18("0")], 0, owner.address, ethers.constants.MaxUint256);
+      await syncPump(this.well);
 
       // Convert in other direction (LP->Bean).
       operatorData = ethers.utils.defaultAbiCoder.encode(
         ["int96", "uint8"], // stem, convertKind
         [this.urBeanToUrLpDepositStem, ConvertKind.UNRIPE_LP_TO_BEANS]
       );
-      await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      tx = await this.tractorFacet.connect(operator).tractor(this.requisition, operatorData);
+      this.urBeanToUrLpToUrBeanStem = (await addedDeposits(tx, this.unripeBean.address))[0].stem;
 
       // Confirm final state.
       expect(
@@ -606,11 +639,11 @@ describe("Tractor", function () {
       expect(
         await this.siloGettersFacet.getTotalDeposited(this.unripeLP.address),
         "final totalDeposited urLP"
-      ).to.eq("1"); // rounding quirk
+      ).to.eq("0"); // the burn rounds up, so no dust is left behind
       expect(
         await this.siloGettersFacet.getTotalDepositedBdv(this.unripeLP.address),
         "final totalDepositedBDV urLP"
-      ).to.gte("1"); // rounding quirk
+      ).to.eq("0");
       expect(await this.siloGettersFacet.totalStalk(), "final totalStalk").to.gt(toStalk("200"));
       expect(
         await this.siloGettersFacet.balanceOfStalk(publisher.address),

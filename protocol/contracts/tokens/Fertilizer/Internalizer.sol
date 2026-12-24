@@ -49,6 +49,11 @@ contract Internalizer is
 
     string private _uri;
 
+    /// @dev Beanstalk owns this contract on every chain, so its address is not hardcoded.
+    function _beanstalk() internal view override returns (address) {
+        return owner();
+    }
+
     ///////////////////// NEW URI FUNCTION ///////////////////////
 
     /**
@@ -98,8 +103,8 @@ contract Internalizer is
      */
     function calculateBpfRemaining(uint256 id) internal view returns (uint128) {
         // make sure it does not underflow
-        if (uint128(id) >= IBeanstalk(BEANSTALK).beansPerFertilizer()) {
-            return uint128(id) - IBeanstalk(BEANSTALK).beansPerFertilizer();
+        if (uint128(id) >= IBeanstalk(_beanstalk()).beansPerFertilizer()) {
+            return uint128(id) - IBeanstalk(_beanstalk()).beansPerFertilizer();
         } else {
             return 0;
         }

@@ -43,6 +43,9 @@ library LibGauge {
     // uint256 internal constant TARGET_SEASONS_TO_CATCHUP = 4320; //state
     uint256 internal constant STALK_BDV_PRECISION = 1e10;
 
+    // The least BDV that must be Deposited of an LP token for the gauge to count it: 1,000 BDV.
+    uint256 internal constant MIN_DEPOSITED_BDV = C.WELL_MINIMUM_BEAN_BALANCE;
+
     /**
      * @notice Emitted when the AverageGrownStalkPerBdvPerSeason Updates.
      */
@@ -137,7 +140,7 @@ library LibGauge {
             ) {
                 return (maxLpGpPerBdv, lpGpData, totalGaugePoints, type(uint256).max);
             }
-            totalLpBdv = totalLpBdv.add(s.sys.silo.balances[whitelistedLpTokens[i]].depositedBdv);
+            totalLpBdv = totalLpBdv.add(getLpBdv(whitelistedLpTokens[i]));
         }
 
         // If nothing has been deposited, skip gauge point update.
@@ -147,7 +150,7 @@ library LibGauge {
         for (uint256 i; i < whitelistedLpTokens.length; ++i) {
             AssetSettings storage ss = s.sys.silo.assetSettings[whitelistedLpTokens[i]];
 
-            uint256 depositedBdv = s.sys.silo.balances[whitelistedLpTokens[i]].depositedBdv;
+            uint256 depositedBdv = getLpBdv(whitelistedLpTokens[i]);
 
             // 1e6 = 1%
             uint256 percentDepositedBdv = depositedBdv.mul(100e6).div(totalLpBdv);
@@ -174,6 +177,28 @@ library LibGauge {
             ss.gaugePoints = newGaugePoints.toUint128();
             emit GaugePointChange(s.sys.season.current, whitelistedLpTokens[i], newGaugePoints);
         }
+
+        // If no LP token has both gauge points and deposits, the Seeds of every token would fall to
+        // the minimum. Skip the update instead, which keeps them as they are.
+        if (maxLpGpPerBdv == 0) totalLpBdv = type(uint256).max;
+    }
+
+    /**
+     * @notice returns the deposited BDV of an LP token that the gauge counts.
+     */
+    function getLpBdv(address lpToken) internal view returns (uint256) {
+        return
+            countedBdv(LibAppStorage.diamondStorage().sys.silo.balances[lpToken].depositedBdv);
+    }
+
+    /**
+     * @notice returns `depositedBdv`, or 0 if it is less than `MIN_DEPOSITED_BDV`.
+     * @dev The LP token with the most gauge points per BDV sets the Seeds of every other token. The
+     * gauge points of a Well that nobody uses rise to the maximum. Without a minimum, a Deposit of a
+     * fraction of a Bean into it would take nearly all Seeds from the LP of the other Wells.
+     */
+    function countedBdv(uint256 depositedBdv) internal pure returns (uint256) {
+        return depositedBdv < MIN_DEPOSITED_BDV ? 0 : depositedBdv;
     }
 
     /**
@@ -243,6 +268,10 @@ library LibGauge {
         totalGaugePoints = totalGaugePoints.add(
             beanGpPerBdv.mul(beanDepositedBdv).div(BDV_PRECISION)
         );
+
+        // If no token has gauge points, there is nothing to issue Grown Stalk to. Skip the update
+        // rather than dividing by 0 below, which would revert the Sunrise.
+        if (totalGaugePoints == 0) return;
 
         // update the average grown stalk per BDV per Season.
         // beanstalk must exist for a minimum of the catchup season in order to update the average.

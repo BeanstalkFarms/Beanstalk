@@ -4,12 +4,11 @@
 
 pragma solidity ^0.8.20;
 
-import {AppStorage, LibAppStorage} from "contracts/libraries/LibAppStorage.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {LibConvert} from "contracts/libraries/Convert/LibConvert.sol";
+import {LibConvertCapacity} from "contracts/libraries/Convert/LibConvertCapacity.sol";
 import {LibWellMinting} from "contracts/libraries/Minting/LibWellMinting.sol";
 import {LibDeltaB} from "contracts/libraries/Oracle/LibDeltaB.sol";
-import {LibArbitrum} from "contracts/libraries/LibArbitrum.sol";
 import {LibWhitelistedTokens} from "contracts/libraries/Silo/LibWhitelistedTokens.sol";
 
 /**
@@ -30,6 +29,8 @@ contract ConvertGettersFacet {
 
     /**
      * @notice Returns the maximum amount that can be converted of `tokenIn` to `tokenOut`.
+     * @dev Returns the peg or Unripe fair-value maximum, independent of remaining Convert Capacity
+     * (see {getOverallConvertCapacity} and {getWellConvertCapacity}).
      */
     function getMaxAmountIn(
         address tokenIn,
@@ -96,68 +97,69 @@ contract ConvertGettersFacet {
     }
 
     /**
-     * @notice Returns currently available convert power for this block
-     * @return convertCapacity The amount of convert power available for this block
+     * @notice Returns the overall Convert Capacity left: how much deltaB can be converted towards peg now.
+     * @dev The overall capped deltaB, less what earlier converts used of it and did not return yet. See
+     * {LibConvertCapacity}.
      */
     function getOverallConvertCapacity() external view returns (uint256) {
-        AppStorage storage s = LibAppStorage.diamondStorage();
-        uint256 _overallCappedDeltaB = LibConvert.abs(LibDeltaB.overallCappedDeltaB());
-        uint256 overallConvertCapacityUsed = s
-            .sys
-            .convertCapacity[LibArbitrum.blockNumber()]
-            .overallConvertCapacityUsed;
-        return
-            overallConvertCapacityUsed > _overallCappedDeltaB
-                ? 0
-                : _overallCappedDeltaB.sub(overallConvertCapacityUsed);
+        LibConvertCapacity.Capacity memory c = _getCapacity(address(0));
+        return LibConvert.remainingCapacity(LibConvert.abs(c.overallDeltaB), c.overallUsed);
     }
 
     /**
-     * @notice returns the Convert Capacity for a given well
-     * @dev the convert capacity is the amount of deltaB that can be converted in a block.
-     * This is a function of the capped reserves deltaB.
+     * @notice returns the Convert Capacity left for a given well. See {getOverallConvertCapacity}.
      */
     function getWellConvertCapacity(address well) external view returns (uint256) {
-        AppStorage storage s = LibAppStorage.diamondStorage();
-        return
-            LibConvert.abs(LibDeltaB.cappedReservesDeltaB(well)).sub(
-                s.sys.convertCapacity[LibArbitrum.blockNumber()].wellConvertCapacityUsed[well]
-            );
+        LibConvertCapacity.Capacity memory c = _getCapacity(well);
+        return LibConvert.remainingCapacity(LibConvert.abs(c.inputDeltaB), c.inputUsed);
     }
 
     /**
-     * @notice Returns the used convert capacity information at a specific block number.
-     * @param blockNumber the block number to get the used convert capacity for
+     * @notice Returns the share of its recorded BDV, Grown Stalk and Rain Roots that a direct convert
+     * between Beans and LP would lose now, out of 1e18, because its Well was moved against it.
+     * @param well The Well converted to or from.
+     * @param fromBeans True from Beans to LP, false from LP to Beans.
+     * @dev See {LibConvertCapacity.missingOutput}. The BDV of the new Deposit is still at least the present
+     * BDV of the output. Does not include the penalty for more than the Convert Capacity or away from peg.
+     */
+    function getMissingConvertOutput(address well, bool fromBeans) external view returns (uint256) {
+        return LibConvertCapacity.missingOutput(well, fromBeans);
+    }
+
+    /**
+     * @notice Returns the Convert Capacity that earlier converts used and that did not return yet.
+     * @dev The parameter was a block number. It is ignored: capacity does not return with a new block.
      */
     function getUsedConvertCapacity(
-        uint256 blockNumber
-    ) external view returns (ConvertCapacityUsed memory) {
-        AppStorage storage s = LibAppStorage.diamondStorage();
+        uint256
+    ) external view returns (ConvertCapacityUsed memory usedConvertCapacity) {
         address[] memory tokens = LibWhitelistedTokens.getWhitelistedWellLpTokens();
-        ConvertCapacityUsed memory usedConvertCapacity;
         usedConvertCapacity.wellConvertCapacityUsed = new WellConvertCapacityUsed[](tokens.length);
+        if (tokens.length == 0) return usedConvertCapacity;
+        usedConvertCapacity.overallConvertCapacityUsed = _getCapacity(address(0)).overallUsed;
         for (uint i; i < tokens.length; i++) {
-            address well = tokens[i];
-            uint256 wellConvertCapacityUsed = s
-                .sys
-                .convertCapacity[blockNumber]
-                .wellConvertCapacityUsed[well];
-
-            WellConvertCapacityUsed memory wellConvertCapacityUsedStruct;
-            wellConvertCapacityUsedStruct.well = well;
-            wellConvertCapacityUsedStruct.wellConvertCapacityUsed = wellConvertCapacityUsed;
-            usedConvertCapacity.wellConvertCapacityUsed[i] = wellConvertCapacityUsedStruct;
+            usedConvertCapacity.wellConvertCapacityUsed[i] = WellConvertCapacityUsed(
+                tokens[i],
+                LibConvertCapacity.usedOfWell(tokens[i], LibDeltaB.cappedReservesDeltaB(tokens[i]))
+            );
         }
-        usedConvertCapacity.overallConvertCapacityUsed = s
-            .sys
-            .convertCapacity[blockNumber]
-            .overallConvertCapacityUsed;
-        return usedConvertCapacity;
+    }
+
+    function _getCapacity(
+        address well
+    ) private view returns (LibConvertCapacity.Capacity memory capacity) {
+        capacity.inputToken = well;
+        if (well != address(0)) capacity.inputDeltaB = LibDeltaB.cappedReservesDeltaB(well);
+        capacity.overallDeltaB = LibDeltaB.overallCappedDeltaB();
+        return LibConvertCapacity.load(capacity);
     }
 
     /**
      * @notice Calculates the bdv penalized by a convert.
-     * @dev See {LibConvert.calculateStalkPenalty}.
+     * @dev See {LibConvert.calculateStalkPenalty}. The `before` values of `dbs` are the capped
+     * reserves deltaB, and the `after` values add the change that the convert makes. See
+     * {LibPipelineConvert.prepareStalkPenaltyCalculation} for how Beanstalk sets them. The capacity
+     * amounts returned are those used by this convert, excluding any used earlier.
      */
     function calculateStalkPenalty(
         LibConvert.DeltaBStorage memory dbs,
@@ -180,8 +182,7 @@ contract ConvertGettersFacet {
                 dbs,
                 bdvConverted,
                 overallConvertCapacity,
-                inputToken,
-                outputToken
+                LibConvertCapacity.load(LibConvert.getCappedDeltaBs(inputToken, outputToken))
             );
     }
 }

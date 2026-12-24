@@ -7,6 +7,7 @@ pragma abicoder v2;
 
 import "./TokenSilo.sol";
 import {Invariable} from "contracts/beanstalk/Invariable.sol";
+import {IERC1155Receiver} from "contracts/interfaces/IERC1155Receiver.sol";
 
 /**
  * @title SiloFacet
@@ -170,6 +171,7 @@ contract SiloFacet is Invariable, TokenSilo {
         nonReentrant
         returns (uint256[] memory bdvs)
     {
+        require(recipient != address(0), "Silo: transfer to the zero address");
         require(amounts.length > 0, "Silo: amounts array is empty");
         uint256 totalAmount;
         for (uint256 i = 0; i < amounts.length; ++i) {
@@ -205,7 +207,7 @@ contract SiloFacet is Invariable, TokenSilo {
         address recipient,
         uint256 depositId,
         uint256 amount,
-        bytes calldata
+        bytes calldata data
     ) external fundsSafu noNetFlow noSupplyChange nonReentrant {
         require(recipient != address(0), "ERC1155: transfer to the zero address");
         // allowance requirements are checked in transferDeposit
@@ -213,6 +215,14 @@ contract SiloFacet is Invariable, TokenSilo {
             depositId
         );
         _transferDeposit(sender, recipient, token, cumulativeGrownStalkPerBDV, amount);
+        _requireAccepted(
+            recipient,
+            IERC1155Receiver.onERC1155Received.selector,
+            abi.encodeCall(
+                IERC1155Receiver.onERC1155Received,
+                (LibTractor._user(), sender, depositId, amount, data)
+            )
+        );
     }
 
     /**
@@ -231,19 +241,44 @@ contract SiloFacet is Invariable, TokenSilo {
         address recipient,
         uint256[] calldata depositIds,
         uint256[] calldata amounts,
-        bytes calldata
+        bytes calldata data
     ) external fundsSafu noNetFlow noSupplyChange nonReentrant {
         require(
             depositIds.length == amounts.length,
             "Silo: depositIDs and amounts arrays must be the same length"
         );
+        require(amounts.length > 0, "Silo: amounts array is empty");
         require(recipient != address(0), "ERC1155: transfer to the zero address");
         // allowance requirements are checked in transferDeposit
-        address token;
-        int96 stem;
         for (uint i; i < depositIds.length; ++i) {
-            (token, stem) = LibBytes.unpackAddressAndStem(depositIds[i]);
+            (address token, int96 stem) = LibBytes.unpackAddressAndStem(depositIds[i]);
             _transferDeposit(sender, recipient, token, stem, amounts[i]);
         }
+        _requireAccepted(
+            recipient,
+            IERC1155Receiver.onERC1155BatchReceived.selector,
+            abi.encodeCall(
+                IERC1155Receiver.onERC1155BatchReceived,
+                (LibTractor._user(), sender, depositIds, amounts, data)
+            )
+        );
+    }
+
+    /**
+     * @dev ERC-1155 requires that a contract accepts a transfer, by returning the selector of the
+     * function called. Otherwise a contract that cannot use a Deposit could receive one.
+     */
+    function _requireAccepted(address recipient, bytes4 selector, bytes memory data) private {
+        if (recipient.code.length == 0) return;
+        (bool success, bytes memory result) = recipient.call(data);
+        if (!success && result.length > 0) {
+            assembly ("memory-safe") {
+                revert(add(32, result), mload(result))
+            }
+        }
+        require(
+            success && result.length >= 32 && bytes4(result) == selector,
+            "ERC1155: ERC1155Receiver rejected tokens"
+        );
     }
 }

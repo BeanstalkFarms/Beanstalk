@@ -28,7 +28,9 @@ library C {
 
     /// @dev The length of a Season meaured in seconds.
     uint256 internal constant CURRENT_SEASON_PERIOD = 3600; // 1 hour
-    uint256 internal constant SOP_PRECISION = 1e30;
+    // Precision of Plenty per Root. Total Roots are about 1e36, so this must be at least that large
+    // for a token with few decimals (e.g. WBTC). Can only be changed while no Flood has occurred.
+    uint256 internal constant SOP_PRECISION = 1e36;
 
     //////////////////// Silo ////////////////////
     uint256 internal constant STALK_PER_BEAN = 1e10;

@@ -245,7 +245,16 @@ library LibEvaluate {
                 // Note: This statement is put into the for loop to prevent another extraneous read of
                 // the twaReserves from storage as `twaReserves` are already loaded into memory.
                 if (LibAppStorage.diamondStorage().sys.season.fertilizing == true) {
-                    beanSupply = beanSupply.sub(LibUnripe.getLockedBeans(twaReserves));
+                    // Locked Beans are valued at the TWA reserves and can exceed the Bean supply
+                    // after a large Bean price fall. Subtracting them then would revert every
+                    // Sunrise, so keep the full supply and report an oracle failure instead:
+                    // the Season advances and the Bean to max LP GP per BDV ratio is unchanged.
+                    uint256 lockedBeans = LibUnripe.getLockedBeans(twaReserves);
+                    if (lockedBeans < beanSupply) {
+                        beanSupply = beanSupply - lockedBeans;
+                    } else {
+                        oracleFailure = true;
+                    }
                 }
             }
 

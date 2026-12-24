@@ -16,7 +16,7 @@ const { setWstethUsdPrice } = require("../../utils/oracle.js");
 const { to6, to18 } = require("./utils/helpers.js");
 const { deployBasinV1_1 } = require("../../scripts/basinV1_1.js");
 const { getAllBeanstalkContracts } = require("../../utils/contracts.js");
-const { impersonateBeanWstethWell } = require("../../utils/well.js");
+const { impersonateBeanWstethWell, deployMockPump } = require("../../utils/well.js");
 const { upgradeWithNewFacets } = require("../../scripts/diamond.js");
 const axios = require('axios')
 
@@ -70,6 +70,11 @@ describe("Fertilize", function () {
     await this.barnRaiseToken.connect(user2).approve(this.diamond.address, to18("1000000000"));
 
     await setWstethUsdPrice("1000");
+
+    // A purchase reads the capped reserves of the Barn Raise Well's Pump. `deploy` leaves the Basin v1.0
+    // MultiFlowPump at its address, which does not have them.
+    this.pump = await deployMockPump();
+    await this.pump.setSettled(BEAN_WSTETH_WELL, true);
 
     this.well = await ethers.getContractAt("MockToken", BEAN_WSTETH_WELL);
     await this.well.connect(owner).approve(BEANSTALK, ethers.constants.MaxUint256);
@@ -518,6 +523,65 @@ describe("Fertilize", function () {
           to6("50")
         );
       });
+    });
+  });
+
+  describe("Price of the Well", async function () {
+    beforeEach(async function () {
+      this.basinWell = await ethers.getContractAt("IWell", BEAN_WSTETH_WELL);
+      for (const token of [bean, this.barnRaiseToken]) {
+        await token.connect(user2).approve(BEAN_WSTETH_WELL, ethers.constants.MaxUint256);
+      }
+      this.swap = (from, to, amount, recipient = user2.address) => [
+        from,
+        to,
+        amount,
+        "0",
+        recipient,
+        ethers.constants.MaxUint256
+      ];
+      await mockBeanstalk.teleportSunrise("6274");
+      // Fills the empty Well at the Bean:wstETH ratio of the purchase.
+      await mockBeanstalk.connect(user).mintFertilizer(to18("0.1"), "0", "0");
+      // Beans get cheaper, and the Pump follows.
+      await bean.mint(user2.address, to6("1000"));
+      await this.basinWell
+        .connect(user2)
+        .swapFrom(...this.swap(BEAN, BARN_RAISE_TOKEN, to6("1000")));
+    });
+
+    it("issues all Fertilizer at a settled price", async function () {
+      const [quote, lp] = await mockBeanstalk.getFertilizerOut(to18("0.1"));
+      expect(quote).to.be.equal("100");
+      const lpBefore = await this.well.balanceOf(mockBeanstalk.address);
+      await mockBeanstalk.connect(user).mintFertilizer(to18("0.1"), "100", lp);
+      expect(await this.well.balanceOf(mockBeanstalk.address)).to.be.equal(lpBefore.add(lp));
+    });
+
+    it("issues less if Beans were bought right before", async function () {
+      // Within a block the Pump still reports the reserves from before the swap.
+      const reserves = await this.basinWell.getReserves();
+      await this.pump.setSettled(BEAN_WSTETH_WELL, false);
+      await this.pump.setCappedReserves(BEAN_WSTETH_WELL, reserves);
+      await this.pump.setInstantaneousReserves(BEAN_WSTETH_WELL, reserves);
+      await this.pump.setFrozen(true);
+      await this.basinWell
+        .connect(user2)
+        .swapFrom(...this.swap(BARN_RAISE_TOKEN, BEAN, to18("0.3")));
+
+      const [quote] = await mockBeanstalk.getFertilizerOut(to18("0.1"));
+      expect(quote).to.be.lt("80");
+      await expect(
+        mockBeanstalk.connect(user).mintFertilizer(to18("0.1"), quote.add(1), "0")
+      ).to.be.revertedWith("Fertilizer: Not enough bought.");
+      const before = await mockBeanstalk.getRecapitalized();
+      const id = await mockBeanstalk.getEndBpf();
+      const held = await this.fert.balanceOf(user.address, id);
+      await mockBeanstalk.connect(user).mintFertilizer(to18("0.1"), quote, "0");
+      expect((await this.fert.balanceOf(user.address, id)).sub(held)).to.be.equal(quote);
+      expect(await mockBeanstalk.getRecapitalized()).to.be.equal(
+        before.add(quote.mul(1000000))
+      );
     });
   });
 

@@ -247,8 +247,8 @@ library LibUnripe {
     ) internal view returns (uint256 lockedBeanAmount) {
         AppStorage storage s = LibAppStorage.diamondStorage();
 
-        // if reserves return 0, then skip calculations.
-        if (reserves[0] == 0) return 0;
+        // if either reserve is 0, the LP has no value and thus no Beans to lock: skip calculations.
+        if (reserves[0] == 0 || reserves[1] == 0) return 0;
         uint256 lockedLpAmount = LibLockedUnderlying.getLockedUnderlying(
             s.sys.tokens.urLp,
             getTotalRecapitalizedPercent()
@@ -263,6 +263,9 @@ library LibUnripe {
             reserves,
             wellFunction.data
         );
+        // an LP token supply of 0 would divide by zero, and revert the Sunrise
+        // through {LibEvaluate.calcLPToSupplyRatio}.
+        if (lpTokenSupply == 0) return 0;
         lockedBeanAmount = lockedLpAmount.mul(reserves[beanIndex]).div(lpTokenSupply);
     }
 

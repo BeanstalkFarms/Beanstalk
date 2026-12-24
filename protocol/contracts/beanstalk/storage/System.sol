@@ -27,7 +27,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  * @param usdTokenPrice A mapping from token address to usd price.
  * @param sops A mapping from Season to Plenty Per Root (PPR) in that Season. Plenty Per Root is 0 if a Season of Plenty did not occur.
  * @param fields mapping of Field ID to Storage.Field.
- * @param convertCapacity A mapping from block number to the amount of Beans that can be converted towards peg in this block before stalk penalty becomes applied.
+ * @param convertCapacity Not used anymore: a mapping from block number to the Convert Capacity used in it. See {LibConvertCapacity}.
  * @param oracleImplementation A mapping from token to its oracle implementation.
  * @param shipmentRoutes Define the distribution of newly minted Beans.
  * @param _buffer_1 Reserved storage for future additions.
@@ -41,6 +41,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
  * @param migration See {Migration}.
  * @param evaluationParameters See {EvaluationParameters}.
  * @param sop See {SeasonOfPlenty}.
+ * @param barnRaiseReserves A mapping from the Barn Raise Well to its average reserves in recent Seasons. See {LibFertilizerPrice}.
  */
 struct System {
     bool paused;
@@ -76,6 +77,7 @@ struct System {
     L2Migration l2Migration;
     EvaluationParameters evaluationParameters;
     SeasonOfPlenty sop;
+    mapping(address => mapping(uint256 => SeasonReserves)) barnRaiseReserves;
     // A buffer is not included here, bc current layout of AppStorage makes it unnecessary.
 }
 
@@ -363,6 +365,16 @@ struct TwaReserves {
 struct Deposited {
     uint128 amount;
     uint128 bdv;
+}
+
+/**
+ * @notice Stores the average reserves of a Well over one Season.
+ * @param season The Season that they were stored in. The average is of the Season before it.
+ */
+struct SeasonReserves {
+    uint32 season;
+    uint112 reserve0;
+    uint112 reserve1;
 }
 
 /**

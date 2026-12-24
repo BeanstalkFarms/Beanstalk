@@ -11,6 +11,7 @@ import {LibTractor} from "contracts/libraries/LibTractor.sol";
 import {LibDiamond} from "contracts/libraries/LibDiamond.sol";
 import {IFertilizer} from "contracts/interfaces/IFertilizer.sol";
 import {LibBarnRaise} from "contracts/libraries/LibBarnRaise.sol";
+import {LibFertilizerPrice} from "contracts/libraries/LibFertilizerPrice.sol";
 import {LibFertilizer} from "contracts/libraries/LibFertilizer.sol";
 import {LibTransfer} from "contracts/libraries/Token/LibTransfer.sol";
 import {LibUsdOracle} from "contracts/libraries/Oracle/LibUsdOracle.sol";
@@ -18,6 +19,7 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {LibRedundantMath128} from "contracts/libraries/LibRedundantMath128.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {BeanstalkERC20} from "contracts/tokens/ERC20/BeanstalkERC20.sol";
+import {IWell, IERC20} from "contracts/interfaces/basin/IWell.sol";
 
 /**
  * @author Publius
@@ -59,32 +61,33 @@ contract FertilizerFacet is Invariable, ReentrancyGuard {
     /**
      * @notice Purchase Fertilizer from the Barn Raise with the Barn Raise token.
      * @param tokenAmountIn Amount of tokens to buy Fertilizer with 18 decimal precision.
-     * @param minFertilizerOut The minimum amount of Fertilizer to purchase. Protects against a significant Barn Raise Token/USD price decrease.
+     * @param minFertilizerOut The minimum amount of Fertilizer to purchase. Protects against a significant Barn Raise Token/USD price decrease, and against a change of the price of the Barn Raise Well.
      * @param minLPTokensOut The minimum amount of LP tokens to receive after adding liquidity with Barn Raise tokens.
-     * @dev The # of Fertilizer minted is equal to the value of the Ether paid in USD.
+     * @dev The # of Fertilizer minted is equal to the value of the tokens paid in USD. It is less if Beanstalk
+     * receives over 1% less LP than at the lowest recent price of Beans in the Barn Raise Well. See
+     * {getFertilizerOut} and {LibFertilizerPrice.getFertilizerForLp}.
      */
     function mintFertilizer(
         uint256 tokenAmountIn,
         uint256 minFertilizerOut,
         uint256 minLPTokensOut
     ) external payable fundsSafu noOutFlow nonReentrant returns (uint256 fertilizerAmountOut) {
-        fertilizerAmountOut = _getMintFertilizerOut(
-            tokenAmountIn,
-            LibBarnRaise.getBarnRaiseToken()
-        );
+        uint256 usdAmount = _getMintFertilizerOut(tokenAmountIn, LibBarnRaise.getBarnRaiseToken());
+        require(usdAmount > 0, "Fertilizer: None bought.");
 
+        uint128 remaining = uint128(LibFertilizer.remainingRecapitalization().div(1e6)); // remaining <= 77_000_000 so downcasting is safe.
+        require(usdAmount <= remaining, "Fertilizer: Not enough remaining.");
+
+        uint128 id;
+        (id, fertilizerAmountOut) = LibFertilizer.addFertilizer(
+            uint128(s.sys.season.current),
+            tokenAmountIn,
+            usdAmount,
+            minLPTokensOut
+        );
         require(fertilizerAmountOut >= minFertilizerOut, "Fertilizer: Not enough bought.");
         require(fertilizerAmountOut > 0, "Fertilizer: None bought.");
 
-        uint128 remaining = uint128(LibFertilizer.remainingRecapitalization().div(1e6)); // remaining <= 77_000_000 so downcasting is safe.
-        require(fertilizerAmountOut <= remaining, "Fertilizer: Not enough remaining.");
-
-        uint128 id = LibFertilizer.addFertilizer(
-            uint128(s.sys.season.current),
-            tokenAmountIn,
-            fertilizerAmountOut,
-            minLPTokensOut
-        );
         IFertilizer(s.sys.tokens.fertilizer).beanstalkMint(
             LibTractor._user(),
             uint256(id),
@@ -112,8 +115,34 @@ contract FertilizerFacet is Invariable, ReentrancyGuard {
     }
 
     /**
-     * @dev Returns the amount of Fertilizer that can be purchased with `tokenAmountIn` Barn Raise tokens.
-     * Can be used to help calculate `minFertilizerOut` in `mintFertilizer`.
+     * @notice Returns the Fertilizer that {mintFertilizer} issues for `tokenAmountIn` Barn Raise tokens at
+     * the current price of the Barn Raise Well, and the LP that Beanstalk receives.
+     */
+    function getFertilizerOut(
+        uint256 tokenAmountIn
+    ) external view returns (uint256 fertilizerAmountOut, uint256 lpAmountOut) {
+        if (tokenAmountIn == 0) return (0, 0);
+        address well = LibBarnRaise.getBarnRaiseWell();
+        uint256 usdAmount = _getMintFertilizerOut(tokenAmountIn, LibBarnRaise.getBarnRaiseToken());
+        (uint256[] memory amountsIn, uint256 beanIndex) = LibFertilizer.getLiquidityToAdd(
+            well,
+            tokenAmountIn,
+            usdAmount
+        );
+        lpAmountOut = IWell(well).getAddLiquidityOut(amountsIn);
+        fertilizerAmountOut = LibFertilizerPrice.getFertilizerForLp(
+            well,
+            IERC20(well).totalSupply(),
+            amountsIn,
+            beanIndex,
+            lpAmountOut,
+            usdAmount
+        );
+    }
+
+    /**
+     * @dev Returns the value of `tokenAmountIn` Barn Raise tokens in USD: the most Fertilizer that they buy.
+     * {getFertilizerOut} also takes the price of the Barn Raise Well into account.
      * `tokenAmountIn` has 18 decimals, `getUsdPrice()` of eth has 6 decimals and `fertilizerAmountOut` has 0 decimals.
      */
     function getMintFertilizerOut(

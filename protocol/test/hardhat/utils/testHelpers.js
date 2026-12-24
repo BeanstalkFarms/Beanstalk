@@ -5,10 +5,12 @@ const {
   BEAN_ETH_WELL,
   UNRIPE_BEAN,
   UNRIPE_LP,
-  ZERO_BYTES
+  ZERO_BYTES,
+  BEANSTALK_PUMP
 } = require("./constants");
 const { getMockBeanstalk } = require("../../../utils/contracts");
 const { to6, to18 } = require("./helpers");
+const { deployMockPump } = require("../../../utils/well.js");
 // general beanstalk test helpers to assist with testing.
 
 /**
@@ -85,6 +87,46 @@ async function setRecapitalizationParams(
   );
 }
 
+/**
+ * @notice Replaces the Pump with a MockPump that reports the current reserves of every
+ * whitelisted Well.
+ * @dev The Pump deployed for tests has no configuration, so it cannot report capped reserves
+ * and Beanstalk reads a capped deltaB of 0. Converts are limited by the capped reserves, so a
+ * test that converts through a Well needs a Pump that reports them.
+ */
+async function useMockPump() {
+  const pump = await deployMockPump();
+  const whitelist = await ethers.getContractAt("WhitelistFacet", BEANSTALK);
+  // Every whitelisted Well is read when the overall capped deltaB is calculated.
+  for (const address of await whitelist.getWhitelistedWellLpTokens()) {
+    const well = await ethers.getContractAt("IWell", address);
+    await pump.updateNoBytes(address, await well.getReserves());
+  }
+}
+
+/**
+ * @notice Lets the MockPump catch up with the current reserves of `well`.
+ * @dev A Pump records the reserves from before the latest Well operation, so straight after
+ * a trade its capped reserves lag the Well. On-chain they converge over the following blocks.
+ * A test that moves the price and then converts must call this in between.
+ */
+async function syncPump(well) {
+  const pump = await ethers.getContractAt("MockPump", BEANSTALK_PUMP);
+  await pump.updateNoBytes(well.address, await well.getReserves());
+}
+
+/**
+ * @notice Stops the MockPump following Well trades, as a Pump does for the rest of a block
+ * once it has been updated in that block.
+ */
+async function freezePump() {
+  const pump = await ethers.getContractAt("MockPump", BEANSTALK_PUMP);
+  await pump.setFrozen(true);
+}
+
+exports.useMockPump = useMockPump;
+exports.freezePump = freezePump;
+exports.syncPump = syncPump;
 exports.addMockUnderlying = addMockUnderlying;
 exports.endGermination = endGermination;
 exports.endGerminationWithMockToken = endGerminationWithMockToken;

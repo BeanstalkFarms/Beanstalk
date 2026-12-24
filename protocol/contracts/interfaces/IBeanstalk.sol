@@ -14,7 +14,7 @@ interface IBeanstalk {
         address sender,
         address recipient,
         address token,
-        uint32[] calldata seasons,
+        int96[] calldata stems,
         uint256[] calldata amounts
     ) external payable returns (uint256[] memory bdvs);
 
@@ -80,7 +80,7 @@ interface IBeanstalk {
     function getDeposit(
         address account,
         address token,
-        uint32 season
+        int96 stem
     ) external view returns (uint256, uint256);
 
     function enrootDeposits(

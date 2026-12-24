@@ -94,8 +94,8 @@ contract GaugeGettersFacet {
     function getGaugePointsPerBdvForWell(address well) public view returns (uint256) {
         if (LibWell.isWell(well)) {
             uint256 wellGaugePoints = s.sys.silo.assetSettings[well].gaugePoints;
-            uint256 wellDepositedBdv = s.sys.silo.balances[well].depositedBdv;
-            // avoid division by zero when no BDV is deposited or initial deposits are still germinating.
+            uint256 wellDepositedBdv = LibGauge.getLpBdv(well);
+            // avoid division by zero when little BDV is deposited or initial deposits are still germinating.
             if (wellDepositedBdv == 0) return 0;
             return wellGaugePoints.mul(LibGauge.BDV_PRECISION).div(wellDepositedBdv);
         } else {
@@ -131,7 +131,7 @@ contract GaugeGettersFacet {
         address[] memory lpGaugeTokens = LibWhitelistedTokens.getWhitelistedLpTokens();
         uint256 totalLpBdv;
         for (uint i; i < lpGaugeTokens.length; i++) {
-            totalLpBdv = totalLpBdv.add(s.sys.silo.balances[lpGaugeTokens[i]].depositedBdv);
+            totalLpBdv = totalLpBdv.add(LibGauge.getLpBdv(lpGaugeTokens[i]));
         }
         return
             uint256(s.sys.seedGauge.averageGrownStalkPerBdvPerSeason)
@@ -209,6 +209,8 @@ contract GaugeGettersFacet {
     /**
      * @notice returns the new gauge point for a token,
      * if it were to be updated with the current state.
+     * @dev The gauge points do not change if there is only one LP token, or if the gauge counts no Deposits.
+     * See {LibGauge.updateGaugePoints}.
      */
     function getGaugePointsWithParams(address token) external view returns (uint256) {
         address[] memory whitelistedLpTokens = LibWhitelistedTokens.getWhitelistedLpTokens();
@@ -231,14 +233,19 @@ contract GaugeGettersFacet {
             .sys
             .silo
             .germinating[side][whitelistedLpTokens[i]].bdv;
-            totalLpBdv = totalLpBdv
-                .add(s.sys.silo.balances[whitelistedLpTokens[i]].depositedBdv)
-                .add(finishedGerminatingBdv);
+            totalLpBdv = totalLpBdv.add(
+                LibGauge.countedBdv(
+                    s.sys.silo.balances[whitelistedLpTokens[i]].depositedBdv + finishedGerminatingBdv
+                )
+            );
         }
-        uint256 depositedBdv = s.sys.silo.balances[token].depositedBdv;
-        uint256 percentDepositedBdv = depositedBdv.mul(100e6).div(totalLpBdv);
-
+        uint256 depositedBdv = LibGauge.countedBdv(
+            s.sys.silo.balances[token].depositedBdv + s.sys.silo.germinating[side][token].bdv
+        );
         AssetSettings memory ss = s.sys.silo.assetSettings[token];
+        if (whitelistedLpTokens.length == 1 || totalLpBdv == 0) return ss.gaugePoints;
+
+        uint256 percentDepositedBdv = depositedBdv.mul(100e6).div(totalLpBdv);
         return LibGauge.calcGaugePoints(ss, percentDepositedBdv);
     }
 }

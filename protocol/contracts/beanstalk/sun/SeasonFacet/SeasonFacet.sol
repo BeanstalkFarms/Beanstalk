@@ -8,6 +8,7 @@ import {LibTransfer} from "contracts/libraries/Token/LibTransfer.sol";
 import {LibWell} from "contracts/libraries/Well/LibWell.sol";
 import {LibGauge} from "contracts/libraries/LibGauge.sol";
 import {LibWhitelistedTokens} from "contracts/libraries/Silo/LibWhitelistedTokens.sol";
+import {LibFlood} from "contracts/libraries/Silo/LibFlood.sol";
 import {LibGerminate} from "contracts/libraries/Silo/LibGerminate.sol";
 import {Invariable} from "contracts/beanstalk/Invariable.sol";
 import {LibTractor} from "contracts/libraries/LibTractor.sol";
@@ -59,9 +60,10 @@ contract SeasonFacet is Invariable, Weather {
         require(seasonTime() > s.sys.season.current, "Season: Still current Season.");
         checkSeasonTime();
         uint32 season = stepSeason();
-        int256 deltaB = stepOracle();
-        LibGerminate.endTotalGermination(season, LibWhitelistedTokens.getWhitelistedTokens());
-        uint256 caseId = calcCaseIdandUpdate(deltaB);
+        (int256 deltaB, LibFlood.WellDeltaB[] memory observedDeltaBs) = stepOracle();
+        // Includes dewhitelisted tokens, which can still have germinating Deposits.
+        LibGerminate.endTotalGermination(season, LibWhitelistedTokens.getSiloTokens());
+        uint256 caseId = calcCaseIdandUpdate(deltaB, observedDeltaBs);
         LibGauge.stepGauge();
         stepSun(deltaB, caseId);
 

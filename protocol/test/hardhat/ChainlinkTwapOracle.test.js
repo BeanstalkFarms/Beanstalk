@@ -59,8 +59,16 @@ describe("TWAP Chainlink Oracle", function () {
     expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("0");
   });
 
-  it("returns 0 if no round > lookback ago", async function () {
+  // Round 1 is the first round of an aggregator (proxy phase). There is no earlier round to read, so
+  // its price is extended back to the start of the lookback.
+  it("extends the first round if no round > lookback ago", async function () {
     await ethUsdChainlinkAggregator.addRound("10000", timestamp - 3500, timestamp - 3500, "1");
+    expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("10000");
+  });
+
+  it("returns 0 if no round > lookback ago and an earlier round is missing", async function () {
+    await ethUsdChainlinkAggregator.addRound("0", "0", "0", "0");
+    await ethUsdChainlinkAggregator.addRound("10000", timestamp - 3500, timestamp - 3500, "2");
     expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("0");
   });
 
@@ -75,10 +83,10 @@ describe("TWAP Chainlink Oracle", function () {
     expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("0");
   });
 
-  it("returns 0 if multiple rounds, but no round > lookback ago", async function () {
+  it("extends the first round if multiple rounds, but no round > lookback ago", async function () {
     await ethUsdChainlinkAggregator.addRound("10000", timestamp - 3500, timestamp - 3500, "1");
     await ethUsdChainlinkAggregator.addRound("10000", timestamp - 3400, timestamp - 3500, "1");
-    expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("0");
+    expect(await mockBeanstalk.getTokenUsdTwap(WETH, "3600")).to.be.equal("10000");
   });
 
   it("reports result if last round is older than lookback", async function () {

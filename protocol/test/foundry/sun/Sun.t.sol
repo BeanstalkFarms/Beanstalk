@@ -463,14 +463,35 @@ contract SunTest is TestHelper {
      * @notice calculates the amount of soil issued above peg.
      * @dev see {Sun.sol}.
      */
+    /**
+     * @notice Above peg, all 9 cases of a Pod Rate scale Soil by the same coefficient.
+     */
+    function test_soilAbovePegCoefficientBoundaries() public {
+        bs.incrementTotalPodsE(bs.activeField(), 1_000_000e6);
+        uint256[4] memory coefficients = [uint256(1.5e18), 1e18, 1e18, 0.5e18];
+        for (uint256 caseId; caseId < 144; caseId++) {
+            uint256 snapshot = vm.snapshot();
+            season.sunSunrise(3000e6, caseId);
+            uint256 soil = (bs.totalHarvestable(bs.activeField()) * 100) /
+                (100 + bs.maxTemperature() / 1e6);
+            assertGt(soil, 0);
+            assertEq(
+                bs.totalSoil(),
+                (soil * coefficients[(caseId % 36) / 9]) / 1e18,
+                vm.toString(caseId)
+            );
+            vm.revertTo(snapshot);
+        }
+    }
+
     function getSoilIssuedAbovePeg(
         uint256 podsRipened,
         uint256 caseId
     ) internal view returns (uint256 soilIssued) {
         soilIssued = (podsRipened * 100) / (100 + (bs.maxTemperature() / 1e6));
-        if (caseId % 36 >= 24) {
+        if (caseId % 36 >= 27) {
             soilIssued = (soilIssued * 0.5e18) / 1e18; // high podrate
-        } else if (caseId % 36 < 8) {
+        } else if (caseId % 36 < 9) {
             soilIssued = (soilIssued * 1.5e18) / 1e18; // low podrate
         }
     }

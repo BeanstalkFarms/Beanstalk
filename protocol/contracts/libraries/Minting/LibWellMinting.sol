@@ -12,6 +12,8 @@ import {ICumulativePump} from "contracts/interfaces/basin/pumps/ICumulativePump.
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Call, IWell} from "contracts/interfaces/basin/IWell.sol";
 import {LibWell} from "contracts/libraries/Well/LibWell.sol";
+import {LibBarnRaise} from "contracts/libraries/LibBarnRaise.sol";
+import {LibFertilizerPrice} from "contracts/libraries/LibFertilizerPrice.sol";
 import {LibRedundantMathSigned256} from "contracts/libraries/LibRedundantMathSigned256.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {IBeanstalkWellFunction} from "contracts/interfaces/basin/IBeanstalkWellFunction.sol";
@@ -67,19 +69,21 @@ library LibWellMinting {
     /**
      * @dev Returns the time weighted average delta B in a given Well
      * since the last Sunrise and snapshots the current cumulative reserves.
-     * @return deltaB The time weighted average delta B balance since the last `capture` call.
+     * @return deltaB The time weighted average delta B balance since the last `capture` call, at most
+     * the largest that can be minted.
+     * @return observedDeltaB The same without that limit.
      */
-    function capture(address well) external returns (int256 deltaB) {
+    function capture(address well) external returns (int256 deltaB, int256 observedDeltaB) {
         bytes memory lastSnapshot = LibAppStorage.diamondStorage().sys.wellOracleSnapshots[well];
         // If the length of the stored Snapshot for a given Well is 0,
         // then the Oracle is not initialized.
         if (lastSnapshot.length > 0) {
-            deltaB = updateOracle(well, lastSnapshot);
+            observedDeltaB = updateOracle(well, lastSnapshot);
         } else {
             initializeOracle(well);
         }
 
-        deltaB = LibMinting.checkForMaxDeltaB(deltaB);
+        deltaB = LibMinting.checkForMaxDeltaB(observedDeltaB);
     }
 
     //////////////////// Oracle ////////////////////
@@ -126,6 +130,10 @@ library LibWellMinting {
         // calculating the price of Bean. See {LibEvaluate.evalPrice}.
         LibWell.setTwaReservesForWell(well, twaReserves);
         LibWell.setUsdTokenPriceForWell(well, ratios);
+        // Purchases of Fertilizer are priced against the averages of recent Seasons.
+        if (well == LibBarnRaise.getBarnRaiseWell()) {
+            LibFertilizerPrice.storeReserves(well, twaReserves);
+        }
         emit WellOracle(s.sys.season.current, well, deltaB, s.sys.wellOracleSnapshots[well]);
     }
 

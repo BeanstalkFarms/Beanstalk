@@ -7,6 +7,7 @@ pragma solidity ^0.8.20;
 import {LibTractor} from "contracts/libraries/LibTractor.sol";
 import "contracts/libraries/Silo/LibSilo.sol";
 import "contracts/libraries/Silo/LibTokenSilo.sol";
+import {LibGerminate} from "contracts/libraries/Silo/LibGerminate.sol";
 import "contracts/libraries/LibRedundantMath32.sol";
 import "../ReentrancyGuard.sol";
 import {Invariable} from "contracts/beanstalk/Invariable.sol";
@@ -71,6 +72,10 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
      * Because the amount and the stem of an Deposit does not change,
      * an ERC1155 event does not need to be emitted.
      *
+     * Reverts if the Deposit is still germinating. Its original BDV is held in
+     * the germinating totals, while the BDV increase from an Enroot is credited
+     * to the active totals, so withdrawing the Deposit before germination ends
+     * would debit the increase from the germinating totals.
      */
     function enrootDeposit(
         address token,
@@ -81,6 +86,8 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
             s.sys.silo.unripeSettings[token].underlyingToken != address(0),
             "Silo: token not unripe"
         );
+        (GerminationSide side, ) = LibGerminate.getGerminationState(token, stem);
+        require(side == GerminationSide.NOT_GERMINATING, "Silo: Enroot deposit is germinating.");
 
         uint256 deltaBDV;
         {
@@ -113,8 +120,8 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
 
         LibTokenSilo.incrementTotalDepositedBdv(token, deltaBDV);
 
-        // enroots should mint active stalk,
-        // as unripe assets have been in the system for at least 1 season.
+        // The Deposit has finished germinating (checked above),
+        // so the BDV increase is active and its Stalk is minted as active Stalk.
         uint256 deltaStalk = deltaBDV.mul(s.sys.silo.assetSettings[token].stalkIssuedPerBdv).add(
             LibSilo.stalkReward(stem, LibTokenSilo.stemTipForToken(token), uint128(deltaBDV))
         );
@@ -158,6 +165,8 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
      * token is not whitelisted, it cannot be Deposited, and thus cannot be Removed.
      * {removeDepositsFromAccount} should revert if there isn't enough balance of `token`
      * to remove.
+     *
+     * Reverts if any of the Deposits is still germinating. See {enrootDeposit}.
      */
     function enrootDeposits(
         address token,
@@ -215,8 +224,8 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
         }
 
         // increment bdv and mint stalk.
-        // bdv and stalk from enrooting does not germinate
-        // given that the assets are unripe.
+        // {_validateEnrootDeposits} rejects germinating Deposits, so the BDV and
+        // Stalk from enrooting are active.
         // reverts if bdvAdded < bdvRemoved.
         LibTokenSilo.incrementTotalDepositedBdv(
             token,
@@ -247,14 +256,19 @@ contract EnrootFacet is Invariable, ReentrancyGuard {
             require(amounts[i] > 0, "Silo: Enroot amount is zero.");
         }
 
-        int96 stemTip = LibTokenSilo.stemTipForToken(token);
+        LibGerminate.GermStem memory germStem = LibGerminate.getGerminatingStem(token);
         for (uint256 i; i < stems.length; ++i) {
-            require(stems[i] <= stemTip, "Silo: Enroot stem exceeds tip.");
+            require(stems[i] <= germStem.stemTip, "Silo: Enroot stem exceeds tip.");
             require(
                 s.accts[account]
                     .deposits[LibBytes.packAddressAndStem(token, stems[i])]
                     .amount > 0,
                 "Silo: Enroot deposit does not exist."
+            );
+            require(
+                LibGerminate._getGerminationState(stems[i], germStem) ==
+                    GerminationSide.NOT_GERMINATING,
+                "Silo: Enroot deposit is germinating."
             );
 
             for (uint256 j; j < i; ++j) {

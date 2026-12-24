@@ -9,6 +9,7 @@ import {IWell, Call} from "contracts/interfaces/basin/IWell.sol";
 import {MockToken} from "contracts/mocks/MockToken.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LibConvert} from "contracts/libraries/Convert/LibConvert.sol";
+import {ConvertGettersFacet} from "contracts/beanstalk/silo/ConvertGettersFacet.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {LibDeltaB} from "contracts/libraries/Oracle/LibDeltaB.sol";
 import {MockPipelineConvertFacet, AdvancedPipeCall} from "contracts/mocks/mockFacets/MockPipelineConvertFacet.sol";
@@ -70,6 +71,8 @@ contract PipelineConvertTest is TestHelper {
         uint256 newBdv;
         int96 stem;
         uint256 amountOfDepositedLP;
+        uint256 carriedAmount;
+        uint256 carriedBdv;
     }
 
     struct BeanToBeanTestData {
@@ -283,8 +286,6 @@ contract PipelineConvertTest is TestHelper {
         (pd.stem, pd.amountOfDepositedLP) = depositLPAndPassGermination(amount, pd.inputWell);
 
         // store convert capacities for later comparison
-        pd.beforeInputWellCapacity = bs.getWellConvertCapacity(pd.inputWell);
-        pd.beforeOutputWellCapacity = bs.getWellConvertCapacity(pd.outputWell);
         pd.beforeOverallCapacity = bs.getOverallConvertCapacity();
 
         uint256 bdvOfDepositedLp = bs.bdv(pd.inputWell, pd.amountOfDepositedLP);
@@ -296,6 +297,14 @@ contract PipelineConvertTest is TestHelper {
         // return;
 
         setDeltaBforWell(int256(amount), pd.outputWell, pd.outputWellEthToken);
+
+        // the capped reserves follow, and do not change again within the block.
+        updateMockPumpUsingWellReserves(pd.inputWell);
+        updateMockPumpUsingWellReserves(pd.outputWell);
+        MockPump(IWell(pd.inputWell).pumps()[0].target).setFrozen(true);
+        MockPump(IWell(pd.outputWell).pumps()[0].target).setFrozen(true);
+        pd.beforeInputWellCapacity = bs.getWellConvertCapacity(pd.inputWell);
+        pd.beforeOutputWellCapacity = bs.getWellConvertCapacity(pd.outputWell);
 
         int96[] memory stems = new int96[](1);
         stems[0] = pd.stem;
@@ -353,7 +362,8 @@ contract PipelineConvertTest is TestHelper {
         dbs.beforeOverallDeltaB = bs.overallCurrentDeltaB();
         dbs.afterOverallDeltaB = dbs.afterInputTokenDeltaB + dbs.afterOutputTokenDeltaB; // update and for scaled deltaB
 
-        pd.newBdv = bs.bdv(pd.outputWell, pd.wellAmountOut);
+        // The penalty is a share of the BDV of the LP converted, at the time of the convert.
+        pd.newBdv = bs.bdv(pd.inputWell, pd.amountOfDepositedLP);
 
         (uint256 stalkPenalty, , , ) = bs.calculateStalkPenalty(
             dbs,
@@ -363,10 +373,18 @@ contract PipelineConvertTest is TestHelper {
             pd.outputWell
         );
 
+        // BDV above the BDV that was removed is placed in a second, germinating, Deposit.
+        pd.carriedAmount = pd.wellAmountOut;
+        pd.carriedBdv = pd.bdvOfAmountOut;
+        if (pd.bdvOfAmountOut > bdvOfDepositedLp) {
+            pd.carriedAmount = (pd.wellAmountOut * bdvOfDepositedLp) / pd.bdvOfAmountOut;
+            pd.carriedBdv = (pd.bdvOfAmountOut * pd.carriedAmount) / pd.wellAmountOut;
+        }
+
         (pd.outputStem, ) = bs.calculateStemForTokenFromGrownStalk(
             pd.outputWell,
             (pd.grownStalkForDeposit * (pd.newBdv - stalkPenalty)) / pd.newBdv,
-            pd.bdvOfAmountOut
+            pd.carriedBdv
         );
 
         vm.expectEmit(true, false, false, true);
@@ -380,13 +398,18 @@ contract PipelineConvertTest is TestHelper {
         );
 
         vm.expectEmit(true, false, false, true);
-        emit AddDeposit(
-            users[1],
-            pd.outputWell,
-            pd.outputStem,
-            pd.wellAmountOut,
-            pd.bdvOfAmountOut
-        );
+        emit AddDeposit(users[1], pd.outputWell, pd.outputStem, pd.carriedAmount, pd.carriedBdv);
+        if (pd.carriedAmount < pd.wellAmountOut) {
+            int96 stemTip = bs.stemTipForToken(pd.outputWell);
+            vm.expectEmit(true, false, false, true);
+            emit AddDeposit(
+                users[1],
+                pd.outputWell,
+                stemTip,
+                pd.wellAmountOut - pd.carriedAmount,
+                pd.bdvOfAmountOut - pd.carriedBdv
+            );
+        }
 
         // verify convert
         vm.expectEmit(true, false, false, true);
@@ -409,12 +432,12 @@ contract PipelineConvertTest is TestHelper {
             lpToLPPipeCalls // pipeData
         );
 
-        // In this test overall convert capacity before and after should be 0.
-        assertEq(bs.getOverallConvertCapacity(), 0);
+        // In this test overall convert capacity before and after should be 0, except for rounding.
+        assertLe(bs.getOverallConvertCapacity(), 1);
         assertEq(pd.beforeOverallCapacity, 0);
         // Per-well capacities were used
-        assertGt(bs.getWellConvertCapacity(pd.inputWell), pd.beforeInputWellCapacity);
-        assertGt(bs.getWellConvertCapacity(pd.outputWell), pd.beforeOutputWellCapacity);
+        assertLt(bs.getWellConvertCapacity(pd.inputWell), pd.beforeInputWellCapacity);
+        assertLt(bs.getWellConvertCapacity(pd.outputWell), pd.beforeOutputWellCapacity);
     }
 
     function testBeanToLPUsingRemainingConvertCapacity(uint256 amount, uint256 tradeAmount) public {
@@ -658,8 +681,9 @@ contract PipelineConvertTest is TestHelper {
 
         uint256 grownStalkBefore = bs.balanceOfGrownStalk(users[2], BEAN);
 
-        // update pump
+        // update pump. It does not change again within the block.
         updateMockPumpUsingWellReserves(beanEthWell);
+        MockPump(IWell(beanEthWell).pumps()[0].target).setFrozen(true);
 
         uint256 convertCapacityStage1 = bs.getOverallConvertCapacity();
 
@@ -836,8 +860,10 @@ contract PipelineConvertTest is TestHelper {
             extraPipeCalls
         );
 
+        // The extra Beans were never in the Silo, so they germinate like a new Deposit.
         uint256 stalkAfter = bs.balanceOfStalk(users[1]);
-        assertEq(stalkAfter, stalkBefore + stalkBefore.div(2) + grownStalk);
+        assertEq(stalkAfter, stalkBefore + grownStalk);
+        assertEq(bs.balanceOfGerminatingStalk(users[1]), stalkBefore.div(2));
 
         uint256 bdvAfter = bs.balanceOfDepositedBdv(users[1], BEAN);
         assertEq(bdvAfter, bdvBefore + bdvBefore.div(2));
@@ -1456,6 +1482,233 @@ contract PipelineConvertTest is TestHelper {
 
         bdvConverted = 100;
         overallConvertCapacity = 100;
+    }
+
+    /**
+     * @notice Converts in one block each add what they moved towards peg to the Convert
+     * Capacity used, once. Each convert used to add the block's running total again, so four
+     * equal converts recorded fifteen times one convert's use instead of four.
+     */
+    function testConvertCapacityUsedAddsUpInOneBlock() public {
+        setDeltaBforWell(5000e6, beanEthWell, WETH);
+        uint256 amount = 100e6;
+        int96[] memory stems = new int96[](4);
+        for (uint256 i; i < 4; ++i) stems[i] = depositBeanAndPassGermination(amount, users[1]);
+        mineBlockAndUpdatePumps();
+        MockPump(IWell(beanEthWell).pumps()[0].target).setFrozen(true);
+
+        uint256 wellCapacity = bs.getWellConvertCapacity(beanEthWell);
+        uint256 overallCapacity = bs.getOverallConvertCapacity();
+        uint256 first;
+        for (uint256 i; i < 4; ++i) {
+            beanToLPDoConvert(amount, stems[i], users[1]);
+            uint256 used = wellCapacity - bs.getWellConvertCapacity(beanEthWell);
+            if (i == 0) first = used;
+            assertGt(first, 0, "the first convert used no capacity");
+            assertApproxEqRel(used, first * (i + 1), 0.05e18, "Well capacity used");
+            assertApproxEqRel(
+                overallCapacity - bs.getOverallConvertCapacity(),
+                first * (i + 1),
+                0.05e18,
+                "overall capacity used"
+            );
+        }
+    }
+
+    /**
+     * @notice `getWellConvertCapacity` reads 0 once converts have moved a Well further than its
+     * capacity. It used to revert.
+     */
+    function testWellConvertCapacityIsZeroOnceOverused() public {
+        uint256 amount = 1000e6;
+        // Beans added on one side move a Well about half their amount towards peg, so this
+        // is room for the first convert and a little of the second.
+        setDeltaBforWell(600e6, beanEthWell, WETH);
+        int96 stem = depositBeanAndPassGermination(amount, users[1]);
+        int96 stem2 = depositBeanAndPassGermination(amount, users[2]);
+        mineBlockAndUpdatePumps();
+        MockPump(IWell(beanEthWell).pumps()[0].target).setFrozen(true);
+
+        uint256 capacity = bs.getWellConvertCapacity(beanEthWell);
+        beanToLPDoConvert(amount, stem, users[1]);
+        uint256 left = bs.getWellConvertCapacity(beanEthWell);
+        assertGt(left, 0, "the first convert used it all");
+        assertLt(left, capacity, "the first convert used nothing");
+
+        // The second convert moves the Well past peg. It is penalized.
+        uint256 grownStalk = bs.grownStalkForDeposit(users[2], BEAN, stem2);
+        assertGt(grownStalk, 0, "no Grown Stalk to lose");
+        (int96 outputStem, ) = beanToLPDoConvert(amount, stem2, users[2]);
+        assertLt(
+            bs.grownStalkForDeposit(users[2], beanEthWell, outputStem),
+            (grownStalk * 9) / 10,
+            "the second convert was not penalized"
+        );
+
+        assertEq(bs.getWellConvertCapacity(beanEthWell), 0, "Well capacity left");
+        assertEq(bs.getOverallConvertCapacity(), 0, "overall capacity left");
+    }
+
+    //////////////////////// THIRD REVIEW, 2026-12-16 ////////////////////////
+
+    /// @dev The Convert Capacity recorded as used in this block, overall and for `well`.
+    function usedConvertCapacity(
+        address well
+    ) internal view returns (uint256 overall, uint256 wellUsed) {
+        ConvertGettersFacet.ConvertCapacityUsed memory used = ConvertGettersFacet(BEANSTALK)
+            .getUsedConvertCapacity(block.number);
+        overall = used.overallConvertCapacityUsed;
+        for (uint256 i; i < used.wellConvertCapacityUsed.length; ++i) {
+            if (used.wellConvertCapacityUsed[i].well == well) {
+                wellUsed = used.wellConvertCapacityUsed[i].wellConvertCapacityUsed;
+            }
+        }
+    }
+
+    /**
+     * @notice `calculateConvertCapacityPenalty` returns what this convert uses, which
+     * `applyStalkPenalty` adds to the block's totals: what it moved towards peg, overall and
+     * for each Well, whether or not that is within the capacity. It used to return the
+     * block's total, which `applyStalkPenalty` then added to the block's total.
+     */
+    function testCapacityPenaltyReturnsThisConvertsOwnUse() public {
+        setDeltaBforWell(5000e6, beanEthWell, WETH);
+        int96 stem = depositBeanAndPassGermination(100e6, users[1]);
+        mineBlockAndUpdatePumps();
+
+        // An earlier convert in the block, so that the block's total and a convert's own use
+        // are different numbers.
+        beanToLPDoConvert(100e6, stem, users[1]);
+        (uint256 overallUsed, uint256 wellUsed) = usedConvertCapacity(beanEthWell);
+        assertGt(wellUsed, 0, "the first convert used no capacity");
+        uint256 left = LibConvert.abs(bs.cappedReservesDeltaB(beanEthWell)) - wellUsed;
+        assertGt(left, 7, "no capacity left to test with");
+        // An overall capacity with as much left as the Well has.
+        uint256 overallCapacity = overallUsed + left;
+        uint256 penalty;
+        LibConvert.PenaltyData memory pd;
+
+        // All that is left: no penalty.
+        (penalty, pd) = pipelineConvert.calculateConvertCapacityPenaltyE(
+            overallCapacity,
+            left,
+            BEAN,
+            0,
+            beanEthWell,
+            left
+        );
+        assertEq(penalty, 0, "penalty at the capacity");
+        assertEq(pd.overall, left, "overall use at the capacity");
+        assertEq(pd.inputToken, 0, "Bean is not a Well");
+        assertEq(pd.outputToken, left, "Well use at the capacity");
+
+        // 7 more than is left: charged the 7 against the overall capacity and the 7 against
+        // the Well's, and all of the move is recorded.
+        (penalty, pd) = pipelineConvert.calculateConvertCapacityPenaltyE(
+            overallCapacity,
+            left + 7,
+            BEAN,
+            0,
+            beanEthWell,
+            left + 7
+        );
+        assertEq(penalty, 14, "penalty 7 over the capacity");
+        assertEq(pd.overall, left + 7, "overall use over the capacity");
+        assertEq(pd.outputToken, left + 7, "Well use over the capacity");
+
+        // Nothing moved towards peg: nothing charged or recorded.
+        (penalty, pd) = pipelineConvert.calculateConvertCapacityPenaltyE(
+            overallCapacity,
+            0,
+            BEAN,
+            0,
+            beanEthWell,
+            0
+        );
+        assertEq(penalty, 0, "penalty for no move");
+        assertEq(pd.overall + pd.inputToken + pd.outputToken, 0, "use for no move");
+
+        // Two Wells: each is recorded with its own move.
+        (, pd) = pipelineConvert.calculateConvertCapacityPenaltyE(
+            overallCapacity,
+            8,
+            BEAN_WSTETH_WELL,
+            3,
+            beanEthWell,
+            5
+        );
+        assertEq(pd.overall, 8, "overall use, two Wells");
+        assertEq(pd.inputToken, 3, "input Well use");
+        assertEq(pd.outputToken, 5, "output Well use");
+    }
+
+    /**
+     * @notice A Pipeline Convert from a Well's LP to the same Well's LP uses no Convert Capacity. Only trades
+     * in its calls can move the Well. If those used the capacity, a small Deposit could use up that of everyone.
+     */
+    function testSameWellInAndOutUsesNoCapacity() public {
+        (int96 stem, uint256 lp) = depositLPAndPassGermination(1000e6, beanEthWell);
+        setDeltaBforWell(3000e6, beanEthWell, WETH);
+        mineBlockAndUpdatePumps();
+
+        // Remove a tenth of the LP as WETH and leave the rest in Pipeline. Above peg, taking
+        // out the other token moves the Well towards peg.
+        AdvancedPipeCall[] memory calls = new AdvancedPipeCall[](1);
+        calls[0] = AdvancedPipeCall(
+            beanEthWell,
+            abi.encodeWithSelector(
+                IWell.removeLiquidityOneToken.selector,
+                lp / 10,
+                IERC20(WETH),
+                0,
+                PIPELINE,
+                type(uint256).max
+            ),
+            abi.encode(0)
+        );
+        int96[] memory stems = new int96[](1);
+        stems[0] = stem;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = lp;
+        int256 deltaB = bs.poolCurrentDeltaB(beanEthWell);
+        vm.prank(users[1]);
+        pipelineConvert.pipelineConvert(beanEthWell, stems, amounts, beanEthWell, calls);
+
+        (uint256 overall, uint256 wellUsed) = usedConvertCapacity(beanEthWell);
+        assertGt(deltaB, bs.poolCurrentDeltaB(beanEthWell), "the calls moved nothing towards peg");
+        assertEq(overall, 0);
+        assertEq(wellUsed, 0);
+    }
+
+    /**
+     * @notice Once converts have moved a Well further than its capacity, the next convert towards peg is
+     * charged its own move only, the same as against the overall capacity. It used to be charged the
+     * earlier excess as well. No more than the capacity is recorded as used.
+     */
+    function testConvertAfterOveruseIsChargedItsOwnMoveOnly() public {
+        uint256 amount = 1000e6;
+        setDeltaBforWell(600e6, beanEthWell, WETH);
+        int96 stem = depositBeanAndPassGermination(amount, users[1]);
+        int96 stem2 = depositBeanAndPassGermination(amount, users[2]);
+        mineBlockAndUpdatePumps();
+        MockPump(IWell(beanEthWell).pumps()[0].target).setFrozen(true);
+        beanToLPDoConvert(amount, stem, users[1]);
+        beanToLPDoConvert(amount, stem2, users[2]);
+
+        (, uint256 wellUsed) = usedConvertCapacity(beanEthWell);
+        uint256 capacity = LibConvert.abs(bs.cappedReservesDeltaB(beanEthWell));
+        assertEq(wellUsed, capacity, "the converts did not use all of the capacity");
+
+        // A move of 1 Bean, with overall capacity to spare so that only the Well charges.
+        uint256 move = 1e6;
+        (uint256 penalty, LibConvert.PenaltyData memory pd) = pipelineConvert
+            .calculateConvertCapacityPenaltyE(type(uint128).max, move, BEAN, 0, beanEthWell, move);
+        assertEq(penalty, move, "charged");
+        assertEq(pd.outputToken, move, "recorded");
+
+        // With no overall capacity left either, the overall charge is the move alone.
+        (penalty, ) = pipelineConvert.calculateConvertCapacityPenaltyE(0, move, BEAN, 0, BEAN, 0);
+        assertEq(penalty, move, "charged against the overall capacity");
     }
 
     function mineBlockAndUpdatePumps() public {

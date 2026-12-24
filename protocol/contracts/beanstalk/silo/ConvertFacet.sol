@@ -17,6 +17,7 @@ import {LibConvertData} from "contracts/libraries/Convert/LibConvertData.sol";
 import {Invariable} from "contracts/beanstalk/Invariable.sol";
 import {LibRedundantMathSigned256} from "contracts/libraries/LibRedundantMathSigned256.sol";
 import {LibPipelineConvert} from "contracts/libraries/Convert/LibPipelineConvert.sol";
+import {LibUnripe} from "contracts/libraries/LibUnripe.sol";
 
 /**
  * @author Publius, Brean, DeadManWalking, pizzaman1337, funderberker
@@ -51,6 +52,13 @@ contract ConvertFacet is Invariable, ReentrancyGuard {
      * @return toAmount the amount of tokens converted to
      * @return fromBdv the bdv of the deposits converted from
      * @return toBdv the bdv of the deposit converted to
+     *
+     * @dev If the output is worth more BDV than the input (see {LibConvert._depositConvertOutput}), the
+     * excess is placed in a second, germinating, deposit at the current stem tip. `toAmount` and
+     * `toBdv` include it. An {AddDeposit} event is emitted for each deposit.
+     *
+     * If the Well was moved against the convert before it, `toBdv` can be less than `fromBdv`. See
+     * {LibConvertCapacity.missingOutput}. `minAmountOut` in `convertData` limits this too.
      */
     function convert(
         bytes calldata convertData,
@@ -91,6 +99,8 @@ contract ConvertFacet is Invariable, ReentrancyGuard {
         // If the fromToken and toToken are different, mow the toToken as well.
         if (cp.fromToken != cp.toToken) LibSilo._mow(cp.account, cp.toToken);
 
+        uint256 rainRoots = s.accts[cp.account].sop.rainRoots;
+
         // Withdraw the tokens from the deposit.
         (pipeData.grownStalk, fromBdv) = LibConvert._withdrawTokens(
             cp.fromToken,
@@ -105,22 +115,53 @@ contract ConvertFacet is Invariable, ReentrancyGuard {
             pipeData,
             convertData,
             cp.fromToken,
-            cp.toToken,
-            fromBdv
+            cp.toToken
         );
+
+        // If the Well was moved against the convert before it, the part of the output that is missing
+        // counts as withdrawn, with its Stalk and Rain Roots.
+        uint256 keptBdv = LibConvert._without(fromBdv, pipeData.missing);
+        pipeData.grownStalk = LibConvert._without(pipeData.grownStalk, pipeData.missing);
 
         // Calculate the bdv of the new deposit.
         uint256 newBdv = LibTokenSilo.beanDenominatedValue(cp.toToken, cp.toAmount);
 
-        // If `decreaseBDV` flag is not enabled, set toBDV to the max of the two bdvs.
-        toBdv = (newBdv > fromBdv || cp.decreaseBDV) ? newBdv : fromBdv;
+        if (cp.decreaseBDV) {
+            // The Anti λ → λ Convert can be called by anyone on any Deposit, so it may only
+            // lower a Deposit's BDV (BIP-49). Raising the BDV of an Unripe Deposit is done by
+            // its owner through Enroot, which also credits the Grown Stalk on the added BDV.
+            require(newBdv < fromBdv, "Convert: BDV not decreased.");
+            toBdv = newBdv;
 
-        toStem = LibConvert._depositTokensForConvert(
-            cp.toToken,
-            cp.toAmount,
+            // Enroot credits Grown Stalk on a BDV increase from the Deposit's stem to the stem
+            // tip, so an Unripe Deposit must keep its stem. Scale its Grown Stalk with its BDV
+            // instead of carrying all of it to the lower BDV, which would move the stem back
+            // and let a later Enroot credit Grown Stalk for time the Deposit was not in the Silo.
+            // Only one Deposit can be updated (checked above), so the stem is kept exactly.
+            if (LibUnripe.isUnripe(cp.toToken)) {
+                pipeData.grownStalk = pipeData.grownStalk.mul(newBdv).div(fromBdv);
+            }
+        } else {
+            // Set toBDV to the max of the two bdvs.
+            toBdv = newBdv > keptBdv ? newBdv : keptBdv;
+        }
+
+        uint256 carriedBdv;
+        (toStem, carriedBdv) = LibConvert._depositConvertOutput(
+            cp,
             toBdv,
+            keptBdv,
             pipeData.grownStalk,
-            cp.account
+            pipeData.missing
+        );
+
+        LibConvert._restoreRainRoots(
+            cp.account,
+            cp.toToken,
+            toStem,
+            rainRoots,
+            fromBdv,
+            carriedBdv < keptBdv ? carriedBdv : keptBdv
         );
 
         fromAmount = cp.fromAmount;

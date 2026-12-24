@@ -12,9 +12,8 @@ import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
  * @author deadmanwalking
  */
 
-contract FertilizerImage {
+abstract contract FertilizerImage {
     using Strings for uint256;
-    address internal constant BEANSTALK = 0xC1E088fC1323b20BCBee9bd1B9fC9546db5624C5;
 
     //////////////////////   CONSTANTS TO ASSEMBLE SVG   ////////////////////////////
 
@@ -35,6 +34,9 @@ contract FertilizerImage {
     // Top for the active fert svg
     string private constant FERT_TOP_ACTIVE =
         '<ellipse cx="113.247" cy="220.688" rx="38.717" ry="38.774" fill="#7F5533"/><ellipse cx="113.247" cy="220.688" rx="38.717" ry="38.774" fill="#7F5533"/><ellipse cx="70.013" cy="236.844" rx="38.717" ry="38.774" fill="#7F5533"/><path d="m26.825 184.242.87 221.567 93.367 54.339-.871-221.564-93.366-54.342Zm136.432-78.262.871 221.568 93.367 54.338-.871-221.564-93.367-54.342Z" fill="#3DB542"/><ellipse cx="156.805" cy="198.715" rx="38.717" ry="38.774" fill="#7F5533"/><ellipse cx="198.103" cy="189.668" rx="38.717" ry="38.774" fill="#7F5533"/>';
+
+    /// @dev returns the address of Beanstalk.
+    function _beanstalk() internal view virtual returns (address);
 
     /**
      * @dev imageURI returns the base64 encoded image URI representation of the Fertilizer
@@ -90,7 +92,7 @@ contract FertilizerImage {
         uint256 _id,
         uint128 bpfRemaining
     ) internal view returns (string memory) {
-        uint256 fertilizerSupply = IBeanstalk(BEANSTALK).getFertilizer(uint128(_id));
+        uint256 fertilizerSupply = IBeanstalk(_beanstalk()).getFertilizer(uint128(_id));
 
         string memory fertilizerStatusSvg = FERT_TOP_AVAILABLE;
 

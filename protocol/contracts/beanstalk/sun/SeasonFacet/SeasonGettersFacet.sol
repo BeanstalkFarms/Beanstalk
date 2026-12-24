@@ -8,7 +8,7 @@ import {Decimal} from "contracts/libraries/Decimal.sol";
 import {LibEvaluate} from "contracts/libraries/LibEvaluate.sol";
 import {LibUsdOracle} from "contracts/libraries/Oracle/LibUsdOracle.sol";
 import {LibWellMinting} from "contracts/libraries/Minting/LibWellMinting.sol";
-import {LibWell} from "contracts/libraries/Well/LibWell.sol";
+import {LibWell, IERC20Decimals} from "contracts/libraries/Well/LibWell.sol";
 import {LibRedundantMathSigned256} from "contracts/libraries/LibRedundantMathSigned256.sol";
 import {LibWhitelistedTokens} from "contracts/libraries/Silo/LibWhitelistedTokens.sol";
 import {LibCases} from "contracts/libraries/LibCases.sol";
@@ -142,10 +142,15 @@ contract SeasonGettersFacet {
 
     /**
      * @notice returns the twa liquidity for a well, using the values stored in beanstalk.
+     * @dev normalized to 18 decimals, so that Wells of different tokens can be added.
      */
     function getTwaLiquidityForWell(address well) public view returns (uint256) {
         (address token, ) = LibWell.getNonBeanTokenAndIndexFromWell(well);
-        return LibWell.getTwaLiquidityFromPump(well, LibUsdOracle.getTokenPrice(token));
+        return
+            LibWell
+                .getTwaLiquidityFromPump(well, LibUsdOracle.getTokenPrice(token))
+                .mul(1e18)
+                .div(10 ** IERC20Decimals(token).decimals());
     }
 
     /**

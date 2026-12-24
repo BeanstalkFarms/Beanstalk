@@ -8,6 +8,7 @@ import {LibTransfer} from "contracts/libraries/Token/LibTransfer.sol";
 import {LibMarket} from "contracts/libraries/LibMarket.sol";
 import {Listing} from "./Listing.sol";
 import {BeanstalkERC20} from "contracts/tokens/ERC20/BeanstalkERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /**
  * @author Beanjoyer, Malteasy, funderbrker
@@ -58,6 +59,10 @@ contract Order is Listing {
             podOrder.minFillAmount > 0,
             "Marketplace: Minimum fill amount must be greater than 0."
         );
+        require(
+            beanAmount >= _minFillCost(podOrder),
+            "Marketplace: Order amount must be >= minimum fill cost."
+        );
 
         id = _getOrderId(podOrder);
 
@@ -106,6 +111,7 @@ contract Order is Listing {
         bytes32 id = _getOrderId(podOrder);
 
         uint256 costInBeans = (podAmount * podOrder.pricePerPod) / 1000000;
+        require(costInBeans > 0, "Marketplace: Zero payment.");
         require(costInBeans <= s.sys.podOrders[id], "Marketplace: Not enough beans in order.");
         s.sys.podOrders[id] = s.sys.podOrders[id] - costInBeans;
         s.sys.orderLockedBeans -= costInBeans;
@@ -118,10 +124,6 @@ contract Order is Listing {
 
         _transferPlot(filler, podOrder.orderer, podOrder.fieldId, index, start, podAmount);
 
-        if (s.sys.podOrders[id] == 0) {
-            delete s.sys.podOrders[id];
-        }
-
         emit PodOrderFilled(
             filler,
             podOrder.orderer,
@@ -132,6 +134,20 @@ contract Order is Listing {
             podAmount,
             costInBeans
         );
+
+        // Beans that cannot pay for the minimum fill amount can never be used. Return them.
+        uint256 remaining = s.sys.podOrders[id];
+        if (remaining > 0 && remaining < _minFillCost(podOrder)) {
+            _cancelPodOrder(podOrder, LibTransfer.To.INTERNAL);
+        }
+    }
+
+    /**
+     * @notice The Beans that the smallest allowed fill of `podOrder` costs, at least 1.
+     */
+    function _minFillCost(PodOrder calldata podOrder) private pure returns (uint256 cost) {
+        cost = Math.mulDiv(podOrder.minFillAmount, podOrder.pricePerPod, 1000000);
+        if (cost == 0) cost = 1;
     }
 
     /*
