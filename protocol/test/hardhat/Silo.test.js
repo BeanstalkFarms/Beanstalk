@@ -118,16 +118,19 @@ describe("newSilo", function () {
       expect(await beanstalk.totalEarnedBeans()).to.eq(to6("50"));
     });
 
+    // Planting also mints the Grown Stalk between the Planted Stem and the Stem Tip.
     it("properly updates the total balances", async function () {
-      expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("1050.6"));
+      expect(await beanstalk.balanceOfStalk(user.address)).to.eq(
+        toStalk("1050.6").add(toStalk("0.010000005"))
+      );
       expect(await beanstalk.balanceOfRoots(user.address)).to.eq(
-        "10005714285714285714285714285714"
+        "10005809523857142857142857142856"
       );
     });
 
     it("properly updates the total balances", async function () {
-      expect(await beanstalk.totalStalk()).to.eq(to6("21012000000000"));
-      expect(await beanstalk.totalRoots()).to.eq("20011428571428571428571428571428");
+      expect(await beanstalk.totalStalk()).to.eq(toStalk("2101.2").add(toStalk("0.010000005")));
+      expect(await beanstalk.totalRoots()).to.eq("20011523809571428571428571428570");
     });
 
     it("properly emits events", async function () {
@@ -137,68 +140,92 @@ describe("newSilo", function () {
     it("user2 earns rest", async function () {
       await beanstalk.connect(user2).plant();
       expect(await beanstalk.totalEarnedBeans()).to.eq("0");
-      expect(await beanstalk.balanceOfStalk(user2.address)).to.eq(toStalk("1050.6"));
+      expect(await beanstalk.balanceOfStalk(user2.address)).to.eq(
+        toStalk("1050.6").add(toStalk("0.010000005"))
+      );
       expect(await beanstalk.balanceOfRoots(user2.address)).to.eq(
-        "10005714285714285714285714285714"
+        "10005809523857142857142857142856"
       );
     });
 
-    it("user can withdraw earned beans", async function () {
-      stemTip = await beanstalk.stemTipForToken(BEAN);
-      await beanstalk.connect(user).withdrawDeposit(BEAN, stemTip, to6("25"), EXTERNAL);
+    // Earned Beans are Planted at the highest non-Germinating Stem: the Germinating Stem - 1.
+    it("plants earned beans below the germinating stem", async function () {
+      const plantedStem = await getPlantedStem();
+      expect((await beanstalk.getDeposit(user.address, BEAN, plantedStem))[0]).to.eq(to6("50"));
+      expect(
+        (await beanstalk.getDeposit(user.address, BEAN, await beanstalk.stemTipForToken(BEAN)))[0]
+      ).to.eq(0);
+      expect(await beanstalk.balanceOfGerminatingStalk(user.address)).to.eq(0);
+    });
 
-      // add Bean deposit, such that the stem tip matches with the earned beans, and verify withdraw.
-      await beanstalk.connect(user).deposit(BEAN, to6("25"), EXTERNAL);
-      await beanstalk.connect(user).withdrawDeposit(BEAN, stemTip, to6("50"), EXTERNAL);
+    it("user can withdraw earned beans", async function () {
+      const plantedStem = await getPlantedStem();
+      await beanstalk.connect(user).withdrawDeposit(BEAN, plantedStem, to6("25"), EXTERNAL);
     });
 
     it("user can withdraws earned beans", async function () {
-      stemTip = await beanstalk.stemTipForToken(BEAN);
-      await beanstalk.connect(user).withdrawDeposits(BEAN, [stemTip], [to6("25")], EXTERNAL);
-
-      // add Bean deposit, such that the stem tip matches with the earned beans, and verify withdraw.
-      await beanstalk.connect(user).deposit(BEAN, to6("25"), EXTERNAL);
-      await beanstalk.connect(user).withdrawDeposits(BEAN, [stemTip], [to6("50")], EXTERNAL);
+      const plantedStem = await getPlantedStem();
+      await beanstalk.connect(user).withdrawDeposits(BEAN, [plantedStem], [to6("25")], EXTERNAL);
     });
 
     it("user can withdraws multiple earned beans", async function () {
-      stemTip = await beanstalk.stemTipForToken(BEAN);
-      await beanstalk.connect(user).withdrawDeposits(BEAN, [stemTip], [to6("25")], EXTERNAL);
+      const plantedStem = await getPlantedStem();
+      await beanstalk
+        .connect(user)
+        .withdrawDeposits(BEAN, [plantedStem], [to6("12.5")], EXTERNAL);
 
-      // add Bean deposit, such that the stem tip matches with the earned beans, and verify withdraw.
-      await beanstalk.connect(user).deposit(BEAN, to6("25"), EXTERNAL);
       await mockBeanstalk.siloSunrise("0");
       stemTip1 = await beanstalk.stemTipForToken(BEAN);
       await beanstalk.connect(user).deposit(BEAN, to6("50"), EXTERNAL);
       await beanstalk
         .connect(user)
-        .withdrawDeposits(BEAN, [stemTip, stemTip1], [to6("50"), to6("50")], EXTERNAL);
+        .withdrawDeposits(BEAN, [plantedStem, stemTip1], [to6("12.5"), to6("50")], EXTERNAL);
+    });
+
+    // A same-Season Deposit of another token must not change how Planted Beans are withdrawn.
+    it("withdrawing earned beans burns their stalk with other germinating stalk", async function () {
+      const plantedStem = await getPlantedStem();
+      const SiloToken = await ethers.getContractFactory("MockToken");
+      const siloToken = await SiloToken.deploy("Silo", "SILO");
+      await siloToken.deployed();
+      await siloToken.mint(user.address, to6("100"));
+      await siloToken.connect(user).approve(beanstalk.address, to6("100"));
+      await mockBeanstalk.mockWhitelistToken(
+        siloToken.address,
+        mockBeanstalk.interface.getSighash("mockBDV(uint256 amount)"),
+        "10000000000",
+        "1"
+      );
+      await beanstalk.connect(user).deposit(siloToken.address, to6("100"), EXTERNAL);
+      const germinatingStalk = await beanstalk.balanceOfGerminatingStalk(user.address);
+      expect(germinatingStalk).to.be.gt(0);
+      const stalkBefore = await beanstalk.balanceOfStalk(user.address);
+      const rootsBefore = await beanstalk.balanceOfRoots(user.address);
+      await beanstalk.connect(user).withdrawDeposit(BEAN, plantedStem, to6("50"), EXTERNAL);
+      expect(await beanstalk.balanceOfGerminatingStalk(user.address)).to.eq(germinatingStalk);
+      expect(await beanstalk.balanceOfStalk(user.address)).to.be.lt(stalkBefore);
+      expect(await beanstalk.balanceOfRoots(user.address)).to.be.lt(rootsBefore);
     });
 
     it("user can transfer earned beans", async function () {
-      stemTip = await beanstalk.stemTipForToken(BEAN);
+      const plantedStem = await getPlantedStem();
       await beanstalk
         .connect(user)
-        .transferDeposit(user.address, user2.address, BEAN, stemTip, to6("25"));
-      // add Bean deposit, such that the stem tip matches with the earned beans, and verify withdraw.
-      await beanstalk.connect(user).deposit(BEAN, to6("25"), EXTERNAL);
-      await beanstalk
-        .connect(user)
-        .transferDeposit(user.address, user2.address, BEAN, stemTip, to6("50"));
+        .transferDeposit(user.address, user2.address, BEAN, plantedStem, to6("25"));
     });
 
     it("user can transferDeposits earned beans", async function () {
-      stemTip = await beanstalk.stemTipForToken(BEAN);
+      const plantedStem = await getPlantedStem();
       await beanstalk
         .connect(user)
-        .transferDeposits(user.address, user2.address, BEAN, [stemTip], [to6("50")]);
+        .transferDeposits(user.address, user2.address, BEAN, [plantedStem], [to6("50")]);
     });
 
     it("user can transferDeposits earned beans", async function () {
-      stemTip0 = await beanstalk.stemTipForToken(BEAN);
+      const plantedStem = await getPlantedStem();
       await beanstalk
         .connect(user)
-        .transferDeposits(user.address, user2.address, BEAN, [stemTip], [to6("25")]);
+        .transferDeposits(user.address, user2.address, BEAN, [plantedStem], [to6("12.5")]);
       // pass 1 season, deposit, and verify user can transfer.
       await mockBeanstalk.siloSunrise("0");
       stemTip1 = await beanstalk.stemTipForToken(BEAN);
@@ -209,8 +236,8 @@ describe("newSilo", function () {
           user.address,
           user2.address,
           BEAN,
-          [stemTip0, stemTip1],
-          [to6("25"), to6("25")]
+          [plantedStem, stemTip1],
+          [to6("12.5"), to6("25")]
         );
     });
   });
@@ -604,9 +631,9 @@ describe("newSilo", function () {
 
         // user 1 plants, and should have 50 beans deposited this season.
         await beanstalk.connect(user).plant();
-        expect(
-          (await beanstalk.getDeposit(user.address, BEAN, await beanstalk.stemTipForToken(BEAN)))[0]
-        ).to.eq(49999999);
+        expect((await beanstalk.getDeposit(user.address, BEAN, await getPlantedStem()))[0]).to.eq(
+          49999999
+        );
 
         // user 1 should now have 0 earned beans.
         checkMultipleEarnedBeans([
@@ -788,9 +815,13 @@ async function multiPlant(data) {
   }
 }
 
+// Earned Beans are Planted at the highest non-Germinating Stem.
+async function getPlantedStem() {
+  return (await beanstalk.getGerminatingStem(BEAN)).sub(1);
+}
+
 async function getNewlyPlantedDeposit(user) {
-  stem = await beanstalk.stemTipForToken(BEAN);
-  return await beanstalk.getDeposit(user.address, BEAN, stem);
+  return await beanstalk.getDeposit(user.address, BEAN, await getPlantedStem());
 }
 
 async function checkMultipleNewPlants(data) {

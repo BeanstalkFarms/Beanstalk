@@ -13,6 +13,7 @@ import {C} from "../C.sol";
 import {LibUnripe} from "./LibUnripe.sol";
 import {IWell} from "contracts/interfaces/basin/IWell.sol";
 import {LibBarnRaise} from "./LibBarnRaise.sol";
+import {LibFertilizerPrice} from "./LibFertilizerPrice.sol";
 import {LibDiamond} from "contracts/libraries/LibDiamond.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {LibWell} from "contracts/libraries/Well/LibWell.sol";
@@ -46,18 +47,21 @@ library LibFertilizer {
      * the season queue, and returns the corresponding fertilizer id.
      * @param season The season the fertilizer is added.
      * @param tokenAmountIn The amount of barnRaiseToken being used to purchase Fertilizer.
-     * @param fertilizerAmount The amount of Fertilizer to add.
+     * @param usdAmount The value of `tokenAmountIn` in USD. The most Fertilizer that can be added.
      * @param minLP The minimum amount of LP to add.
      * @return id The id of the Fertilizer.
+     * @return fertilizerAmount The amount of Fertilizer added. See {LibFertilizerPrice.getFertilizerForLp}.
      */
     function addFertilizer(
         uint128 season,
         uint256 tokenAmountIn,
-        uint256 fertilizerAmount,
+        uint256 usdAmount,
         uint256 minLP
-    ) internal returns (uint128 id) {
+    ) internal returns (uint128 id, uint256 fertilizerAmount) {
         AppStorage storage s = LibAppStorage.diamondStorage();
 
+        // Add underlying to Unripe Beans and Unripe LP
+        fertilizerAmount = addUnderlying(tokenAmountIn, usdAmount, minLP);
         uint128 fertilizerAmount128 = fertilizerAmount.toUint128();
 
         // Calculate Beans Per Fertilizer and add to total owed
@@ -68,10 +72,8 @@ library LibFertilizer {
         // Update Total and Season supply
         s.sys.fert.fertilizer[id] = s.sys.fert.fertilizer[id].add(fertilizerAmount128);
         s.sys.fert.activeFertilizer = s.sys.fert.activeFertilizer.add(fertilizerAmount);
-        // Add underlying to Unripe Beans and Unripe LP
-        addUnderlying(tokenAmountIn, fertilizerAmount.mul(DECIMALS), minLP);
         // If not first time adding Fertilizer with this id, return
-        if (s.sys.fert.fertilizer[id] > fertilizerAmount128) return id;
+        if (s.sys.fert.fertilizer[id] > fertilizerAmount128) return (id, fertilizerAmount);
         // If first time, log end Beans Per Fertilizer and add to Season queue.
         push(id);
         emit SetFertilizer(id, bpf);
@@ -105,16 +107,25 @@ library LibFertilizer {
     /**
      * @dev Transfers `tokenAmountIn` of `barnRaiseToken` to the Barn Raise Well, mints and
      * adds corresponding Bean liquidity.
+     * @return fertilizerAmount The Fertilizer that the added underlying is worth, at most `usdAmount`.
      */
     function addUnderlying(
         uint256 tokenAmountIn,
         uint256 usdAmount,
         uint256 minAmountOut
-    ) internal {
+    ) internal returns (uint256 fertilizerAmount) {
         AppStorage storage s = LibAppStorage.diamondStorage();
-        // Calculate how many new Deposited Beans will be minted
-        uint256 percentToFill = usdAmount.mul(C.precision()).div(remainingRecapitalization());
+        IERC20(LibBarnRaise.getBarnRaiseToken()).transferFrom(
+            LibTractor._user(),
+            address(this),
+            uint256(tokenAmountIn)
+        );
+        uint256 newLP;
+        (newLP, fertilizerAmount) = _addLiquidity(tokenAmountIn, usdAmount, minAmountOut);
 
+        // Calculate how many new Deposited Beans will be minted
+        uint256 recapitalized = fertilizerAmount.mul(DECIMALS);
+        uint256 percentToFill = recapitalized.mul(C.precision()).div(remainingRecapitalization());
         uint256 newDepositedBeans;
         if (
             IERC20(s.sys.tokens.urBean).totalSupply() >
@@ -125,45 +136,68 @@ library LibFertilizer {
             );
             newDepositedBeans = newDepositedBeans.mul(percentToFill).div(C.precision());
         }
-        // Calculate how many Beans to add as LP
-        uint256 newDepositedLPBeans = usdAmount.mul(C.exploitAddLPRatio()).div(DECIMALS);
 
         // Mint the Deposited Beans to Beanstalk.
         BeanstalkERC20(s.sys.tokens.bean).mint(address(this), newDepositedBeans);
-
-        // Mint the LP Beans and add liquidity to the well.
-        address barnRaiseWell = LibBarnRaise.getBarnRaiseWell();
-        address barnRaiseToken = LibBarnRaise.getBarnRaiseToken();
-
-        BeanstalkERC20(s.sys.tokens.bean).mint(address(this), newDepositedLPBeans);
-
-        IERC20(barnRaiseToken).transferFrom(
-            LibTractor._user(),
-            address(this),
-            uint256(tokenAmountIn)
-        );
-
-        IERC20(barnRaiseToken).approve(barnRaiseWell, uint256(tokenAmountIn));
-        BeanstalkERC20(s.sys.tokens.bean).approve(barnRaiseWell, newDepositedLPBeans);
-
-        uint256[] memory tokenAmountsIn = new uint256[](2);
-        IERC20[] memory tokens = IWell(barnRaiseWell).tokens();
-        (tokenAmountsIn[0], tokenAmountsIn[1]) = tokens[0] == BeanstalkERC20(s.sys.tokens.bean)
-            ? (newDepositedLPBeans, tokenAmountIn)
-            : (tokenAmountIn, newDepositedLPBeans);
-
-        uint256 newLP = IWell(barnRaiseWell).addLiquidity(
-            tokenAmountsIn,
-            minAmountOut,
-            address(this),
-            type(uint256).max
-        );
 
         // Increment underlying balances of Unripe Tokens
         LibUnripe.incrementUnderlying(s.sys.tokens.urBean, newDepositedBeans);
         LibUnripe.incrementUnderlying(s.sys.tokens.urLp, newLP);
 
-        s.sys.fert.recapitalized = s.sys.fert.recapitalized.add(usdAmount);
+        s.sys.fert.recapitalized = s.sys.fert.recapitalized.add(recapitalized);
+    }
+
+    /**
+     * @dev Mints the LP Beans and adds liquidity to the Barn Raise Well.
+     * @return newLP The LP that Beanstalk receives.
+     * @return fertilizerAmount See {LibFertilizerPrice.getFertilizerForLp}.
+     */
+    function _addLiquidity(
+        uint256 tokenAmountIn,
+        uint256 usdAmount,
+        uint256 minAmountOut
+    ) private returns (uint256 newLP, uint256 fertilizerAmount) {
+        address well = LibBarnRaise.getBarnRaiseWell();
+        (uint256[] memory amountsIn, uint256 beanIndex) = getLiquidityToAdd(
+            well,
+            tokenAmountIn,
+            usdAmount
+        );
+        address bean = LibAppStorage.diamondStorage().sys.tokens.bean;
+        BeanstalkERC20(bean).mint(address(this), amountsIn[beanIndex]);
+        BeanstalkERC20(bean).approve(well, amountsIn[beanIndex]);
+        IERC20(LibBarnRaise.getBarnRaiseToken()).approve(well, tokenAmountIn);
+
+        uint256 lpSupply = IERC20(well).totalSupply();
+        newLP = IWell(well).addLiquidity(
+            amountsIn,
+            minAmountOut,
+            address(this),
+            type(uint256).max
+        );
+        fertilizerAmount = LibFertilizerPrice.getFertilizerForLp(
+            well,
+            lpSupply,
+            amountsIn,
+            beanIndex,
+            newLP,
+            usdAmount
+        );
+    }
+
+    /**
+     * @notice Returns the amounts of both tokens that a purchase of Fertilizer adds to the Barn Raise Well.
+     */
+    function getLiquidityToAdd(
+        address well,
+        uint256 tokenAmountIn,
+        uint256 usdAmount
+    ) internal view returns (uint256[] memory amountsIn, uint256 beanIndex) {
+        beanIndex = well.getBeanIndexFromWell();
+        amountsIn = new uint256[](2);
+        // Calculate how many Beans to add as LP
+        amountsIn[beanIndex] = usdAmount.mul(C.exploitAddLPRatio());
+        amountsIn[beanIndex == 0 ? 1 : 0] = tokenAmountIn;
     }
 
     /**

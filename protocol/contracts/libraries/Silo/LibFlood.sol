@@ -12,6 +12,7 @@ import {LibDeltaB} from "contracts/libraries/Oracle/LibDeltaB.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {LibAppStorage, AppStorage} from "contracts/libraries/LibAppStorage.sol";
+import {LibGerminate} from "contracts/libraries/Silo/LibGerminate.sol";
 import {LibWhitelistedTokens} from "contracts/libraries/Silo/LibWhitelistedTokens.sol";
 import {BeanstalkERC20} from "contracts/tokens/ERC20/BeanstalkERC20.sol";
 
@@ -52,8 +53,9 @@ library LibFlood {
      * references mentioning Rain really refer to Oversaturation. If P > 1 and the
      * Pod Rate is less than 5%, the Farm is Oversaturated. If it is Oversaturated
      * for a Season, each Season in which it continues to be Oversaturated, it Floods.
+     * @param observedDeltaBs The time weighted average deltaB of each Well over the last Season.
      */
-    function handleRain(uint256 caseId) external {
+    function handleRain(uint256 caseId, WellDeltaB[] memory observedDeltaBs) external {
         AppStorage storage s = LibAppStorage.diamondStorage();
         // cases % 36  3-8 represent the case where the pod rate is less than 5% and P > 1.
         if (caseId.mod(36) < 3 || caseId.mod(36) > 8) {
@@ -73,21 +75,30 @@ library LibFlood {
                     WellDeltaB[] memory wellDeltaBs,
                     uint256 totalPositiveDeltaB,
                     uint256 totalNegativeDeltaB,
-                    uint256 positiveDeltaBCount
-                ) = getWellsByDeltaB();
-                wellDeltaBs = calculateSopPerWell(
-                    wellDeltaBs,
-                    totalPositiveDeltaB,
-                    totalNegativeDeltaB,
-                    positiveDeltaBCount
-                );
+                    uint256 positiveDeltaBCount,
+                    bool allPricesAvailable
+                ) = _getWellsByDeltaB();
+                // All Well payouts share the aggregate deltaB calculation.
+                if (!allPricesAvailable) return;
 
-                for (uint i; i < wellDeltaBs.length; i++) {
-                    sopWell(wellDeltaBs[i]);
+                if (wellDeltaBs.length > 0) {
+                    wellDeltaBs = calculateSopPerWell(
+                        wellDeltaBs,
+                        totalPositiveDeltaB,
+                        totalNegativeDeltaB,
+                        positiveDeltaBCount
+                    );
+
+                    boundSopAllocations(wellDeltaBs, observedDeltaBs);
+                    boundSopAllocations(wellDeltaBs, getCappedReservesDeltaBs(wellDeltaBs));
+
+                    for (uint i; i < wellDeltaBs.length; i++) {
+                        sopWell(wellDeltaBs[i]);
+                    }
+
+                    s.sys.season.lastSop = s.sys.season.rainStart;
+                    s.sys.season.lastSopSeason = s.sys.season.current;
                 }
-
-                s.sys.season.lastSop = s.sys.season.rainStart;
-                s.sys.season.lastSopSeason = s.sys.season.current;
             }
         }
     }
@@ -99,7 +110,9 @@ library LibFlood {
         AppStorage storage s = LibAppStorage.diamondStorage();
 
         s.sys.season.raining = true;
-        address[] memory wells = LibWhitelistedTokens.getCurrentlySoppableWellLpTokens();
+        // Includes Wells that were dewhitelisted after a Flood. Otherwise their plenty per root
+        // drops to 0, and every `mow` by an account that was in that Flood underflows.
+        address[] memory wells = LibWhitelistedTokens.getSoppableWellLpTokens();
         // Set the plenty per root equal to previous rain start.
         uint32 season = s.sys.season.current;
         uint32 rainstartSeason = s.sys.season.rainStart;
@@ -124,78 +137,118 @@ library LibFlood {
     /**
      * @dev internal account-level logic to handle when beanstalk is raining. Called from mow.
      */
-    function handleRainAndSops(
-        address account,
-        uint32 lastUpdate,
-        uint256 firstGerminatingRoots
-    ) internal {
+    function handleRainAndSops(address account, uint32 lastUpdate) internal {
         AppStorage storage s = LibAppStorage.diamondStorage();
+        Account storage a = s.accts[account];
 
         // If a Sop has occured since last update, calculate rewards and set last Sop.
         if (s.sys.season.lastSopSeason > lastUpdate) {
+            (uint256 firstRainRoots, uint256 lastRainRoots) = historicalRainRoots(
+                account,
+                lastUpdate,
+                s.sys.season.lastSop
+            );
             address[] memory tokens = LibWhitelistedTokens.getSoppableWellLpTokens(); // includes de-whitelisted tokens
             for (uint i; i < tokens.length; i++) {
-                s.accts[account].sop.perWellPlenty[tokens[i]].plenty = balanceOfPlenty(
-                    account,
-                    tokens[i]
+                a.sop.perWellPlenty[tokens[i]].plenty = balanceOfPlenty(
+                    a,
+                    tokens[i],
+                    firstRainRoots,
+                    lastRainRoots
                 );
             }
-            s.accts[account].lastSop = s.sys.season.lastSop;
+            a.lastSop = s.sys.season.lastSop;
         }
-        // If no roots, reset Sop counters variables
-        if (s.accts[account].roots == 0) {
-            s.accts[account].lastSop = s.sys.season.rainStart;
-            s.accts[account].lastRain = 0;
+
+        uint32 rainStart = s.sys.season.rainStart;
+        bool newRain = s.sys.season.raining && rainStart > lastUpdate;
+        uint256 snapshotRoots = newRain ? rainSnapshotRoots(account, lastUpdate, rainStart) : 0;
+
+        // Eligible Roots can still be in the account's germinating buckets.
+        if (a.roots == 0 && snapshotRoots == 0) {
+            a.lastSop = rainStart;
+            a.lastRain = 0;
             return;
         }
 
         if (s.sys.season.raining) {
-            // If rain started after update, set account variables to track rain.
-            if (s.sys.season.rainStart > lastUpdate) {
-                s.accts[account].lastRain = s.sys.season.rainStart;
-                s.accts[account].sop.rainRoots = s.accts[account].roots;
-                if (s.sys.season.rainStart - 1 == lastUpdate) {
-                    if (firstGerminatingRoots > 0) {
-                        // if the account had just finished germinating roots this season (i.e,
-                        // deposited in the previous season before raining, and mowed during a sop),
-                        // Beanstalk will not allocate plenty to this deposit, and thus the roots
-                        // needs to be deducted from the sop roots.
-                        s.accts[account].sop.rainRoots = s.accts[account].sop.rainRoots.sub(
-                            firstGerminatingRoots
-                        );
-                    }
-                }
-
-                //  s.accts[account].roots includes newly finished germinating roots from a fresh deposit
-                //  @ season before rainStart
+            if (newRain) {
+                a.lastRain = rainStart;
+                a.sop.rainRoots = snapshotRoots;
             }
             // If there has been a Sop since rain started,
             // save plentyPerRoot in case another SOP happens during rain.
-            if (s.sys.season.lastSop == s.sys.season.rainStart) {
+            if (s.sys.season.lastSop == rainStart) {
                 address[] memory tokens = LibWhitelistedTokens.getSoppableWellLpTokens(); // includes de-whitelisted tokens (need to update account-level PPR for all tokens)
                 for (uint i; i < tokens.length; i++) {
-                    s.accts[account].sop.perWellPlenty[tokens[i]].plentyPerRoot = s.sys.sop.sops[
-                        s.sys.season.lastSop
-                    ][tokens[i]];
+                    a.sop.perWellPlenty[tokens[i]].plentyPerRoot = s.sys.sop.sops[rainStart][
+                        tokens[i]
+                    ];
                 }
             }
-        } else if (s.accts[account].lastRain > 0) {
+        } else if (a.lastRain > 0) {
             // Reset Last Rain if not raining.
-            s.accts[account].lastRain = 0;
+            a.lastRain = 0;
         }
+    }
+
+    /// @dev Total germination runs before the Rain snapshot, so the cohort maturing
+    /// in the snapshot Season belongs in the snapshot even before its owner mows.
+    function rainSnapshotRoots(
+        address account,
+        uint32 lastUpdate,
+        uint32 rainStart
+    ) private view returns (uint256) {
+        (, uint256 germinatedRoots) = LibGerminate.getFinishedGerminatingStalkAndRoots(
+            account,
+            lastUpdate,
+            rainStart
+        );
+        return LibAppStorage.diamondStorage().accts[account].roots + germinatedRoots;
+    }
+
+    /// @dev Of the two pending cohorts, the younger one is only ineligible for a
+    /// Rain that started exactly one Season after the account's last update.
+    function historicalRainRoots(
+        address account,
+        uint32 lastUpdate,
+        uint32 lastSop
+    ) private view returns (uint256 firstRainRoots, uint256 lastRainRoots) {
+        if (lastSop <= lastUpdate) return (0, 0);
+
+        uint32 firstPossibleRain = lastUpdate + 1;
+        firstRainRoots = rainSnapshotRoots(account, lastUpdate, firstPossibleRain);
+        lastRainRoots = lastSop == firstPossibleRain
+            ? firstRainRoots
+            : rainSnapshotRoots(account, lastUpdate, lastSop);
     }
 
     /**
      * @dev returns the amount of `plenty` an account has.
      */
-    function balanceOfPlenty(address account, address well) internal view returns (uint256 plenty) {
+    function balanceOfPlenty(address account, address well) internal view returns (uint256) {
         AppStorage storage s = LibAppStorage.diamondStorage();
         Account storage a = s.accts[account];
+        (uint256 firstRainRoots, uint256 lastRainRoots) = historicalRainRoots(
+            account,
+            a.lastUpdate,
+            s.sys.season.lastSop
+        );
+        return balanceOfPlenty(a, well, firstRainRoots, lastRainRoots);
+    }
+
+    function balanceOfPlenty(
+        Account storage a,
+        address well,
+        uint256 firstRainRoots,
+        uint256 lastRainRoots
+    ) private view returns (uint256 plenty) {
+        AppStorage storage s = LibAppStorage.diamondStorage();
         plenty = a.sop.perWellPlenty[well].plenty;
         uint256 previousPPR;
 
         // If lastRain > 0, then check if SOP occured during the rain period.
-        if (s.accts[account].lastRain > 0) {
+        if (a.lastRain > 0) {
             // if the last processed SOP = the lastRain processed season,
             // then we use the stored roots to get the delta.
             if (a.lastSop == a.lastRain) {
@@ -203,25 +256,30 @@ library LibFlood {
             } else {
                 previousPPR = s.sys.sop.sops[a.lastSop][well];
             }
-            uint256 lastRainPPR = s.sys.sop.sops[s.accts[account].lastRain][well];
+            uint256 lastRainPPR = s.sys.sop.sops[a.lastRain][well];
 
             // If there has been a SOP duing the rain sesssion since last update, process SOP.
             if (lastRainPPR > previousPPR) {
                 uint256 plentyPerRoot = lastRainPPR - previousPPR;
                 previousPPR = lastRainPPR;
-                plenty = plenty.add(
-                    plentyPerRoot.mul(s.accts[account].sop.rainRoots).div(C.SOP_PRECISION)
-                );
+                plenty = plenty.add(plentyPerRoot.mul(a.sop.rainRoots).div(C.SOP_PRECISION));
             }
         } else {
             // If it was not raining, just use the PPR at previous SOP.
-            previousPPR = s.sys.sop.sops[s.accts[account].lastSop][well];
+            previousPPR = s.sys.sop.sops[a.lastSop][well];
         }
 
-        // Handle and SOPs that started + ended before after last Silo update.
-        if (s.sys.season.lastSop > s.accts[account].lastUpdate) {
-            uint256 plentyPerRoot = s.sys.sop.sops[s.sys.season.lastSop][well].sub(previousPPR);
-            plenty = plenty.add(plentyPerRoot.mul(s.accts[account].roots).div(C.SOP_PRECISION));
+        // Reconcile Rain sessions that started after the account's last Silo update.
+        if (s.sys.season.lastSop > a.lastUpdate) {
+            uint256 latestPPR = s.sys.sop.sops[s.sys.season.lastSop][well];
+            uint256 firstDelta;
+            if (firstRainRoots != lastRainRoots) {
+                // No entry means there was no Rain in the first possible Season.
+                uint256 firstPPR = s.sys.sop.sops[a.lastUpdate + 1][well];
+                if (firstPPR > previousPPR) firstDelta = firstPPR - previousPPR;
+            }
+            uint256 laterDelta = latestPPR - previousPPR - firstDelta;
+            plenty += (firstDelta * firstRainRoots + laterDelta * lastRainRoots) / C.SOP_PRECISION;
         }
     }
 
@@ -263,21 +321,115 @@ library LibFlood {
             uint256 positiveDeltaBCount
         )
     {
+        bool allPricesAvailable;
+        (
+            wellDeltaBs,
+            totalPositiveDeltaB,
+            totalNegativeDeltaB,
+            positiveDeltaBCount,
+            allPricesAvailable
+        ) = _getWellsByDeltaB();
+        require(allPricesAvailable, "Well: USD Oracle call failed");
+    }
+
+    function _getWellsByDeltaB()
+        private
+        view
+        returns (
+            WellDeltaB[] memory wellDeltaBs,
+            uint256 totalPositiveDeltaB,
+            uint256 totalNegativeDeltaB,
+            uint256 positiveDeltaBCount,
+            bool allPricesAvailable
+        )
+    {
         address[] memory wells = LibWhitelistedTokens.getCurrentlySoppableWellLpTokens();
         wellDeltaBs = new WellDeltaB[](wells.length);
 
         for (uint i = 0; i < wells.length; i++) {
-            wellDeltaBs[i] = WellDeltaB(wells[i], LibDeltaB.currentDeltaB(wells[i]));
-            if (wellDeltaBs[i].deltaB > 0) {
-                totalPositiveDeltaB += uint256(wellDeltaBs[i].deltaB);
-                positiveDeltaBCount++;
+            (int256 deltaB, bool priceAvailable) = LibDeltaB.currentDeltaBWithPriceValidity(
+                wells[i]
+            );
+            if (!priceAvailable) return (wellDeltaBs, 0, 0, 0, false);
+
+            wellDeltaBs[i] = WellDeltaB(wells[i], deltaB);
+        }
+        (totalPositiveDeltaB, totalNegativeDeltaB, positiveDeltaBCount) = sortAndTally(wellDeltaBs);
+        allPricesAvailable = true;
+    }
+
+    function sortAndTally(
+        WellDeltaB[] memory wellDeltaBs
+    ) private pure returns (uint256 totalPositive, uint256 totalNegative, uint256 positiveCount) {
+        for (uint256 i; i < wellDeltaBs.length; ++i) {
+            int256 deltaB = wellDeltaBs[i].deltaB;
+            if (deltaB > 0) {
+                totalPositive += uint256(deltaB);
+                ++positiveCount;
             } else {
-                totalNegativeDeltaB += uint256(-wellDeltaBs[i].deltaB);
+                totalNegative += uint256(-deltaB);
             }
         }
+        // Sort the wellDeltaBs array. Convert before subtracting so an empty list
+        // gives right = -1 instead of underflowing.
+        quickSort(wellDeltaBs, 0, int256(wellDeltaBs.length) - 1);
+    }
 
-        // Sort the wellDeltaBs array
-        quickSort(wellDeltaBs, 0, int(wellDeltaBs.length - 1));
+    /**
+     * @dev The deltaB of each Well at the capped reserves of its Pump. Trades in the same block as the
+     * Sunrise do not move it, so they cannot add to what a Flood mints. 0 if it is not known.
+     */
+    function getCappedReservesDeltaBs(
+        WellDeltaB[] memory wells
+    ) private view returns (WellDeltaB[] memory cappedDeltaBs) {
+        cappedDeltaBs = new WellDeltaB[](wells.length);
+        for (uint256 i; i < wells.length; ++i) {
+            (int256 deltaB, bool priceAvailable) = LibDeltaB.cappedReservesDeltaBWithPriceValidity(
+                wells[i].well
+            );
+            cappedDeltaBs[i] = WellDeltaB(wells[i].well, priceAvailable ? deltaB : int256(0));
+        }
+    }
+
+    /**
+     * @notice Limits what is minted to each Well to what a Flood at `observedDeltaBs` would mint to it.
+     * @param liveSops The amounts from the current reserves, see {calculateSopPerWell}. Lowered in place.
+     * @param observedDeltaBs The deltaB of each Well from a source that a trade at the Sunrise does not
+     * move. A Well that is not in it gets nothing.
+     * @dev The current reserves alone let anyone who trades right before a Sunrise choose how much is
+     * minted and sold.
+     */
+    function boundSopAllocations(
+        WellDeltaB[] memory liveSops,
+        WellDeltaB[] memory observedDeltaBs
+    ) internal pure {
+        WellDeltaB[] memory observedSops = new WellDeltaB[](liveSops.length);
+        for (uint256 i; i < liveSops.length; ++i) {
+            address well = liveSops[i].well;
+            observedSops[i] = WellDeltaB(well, findDeltaB(observedDeltaBs, well));
+        }
+        (uint256 totalPositive, uint256 totalNegative, uint256 positiveCount) = sortAndTally(
+            observedSops
+        );
+        calculateSopPerWell(observedSops, totalPositive, totalNegative, positiveCount);
+
+        for (uint256 i; i < liveSops.length; ++i) {
+            if (liveSops[i].deltaB <= 0) continue;
+            int256 budget = findDeltaB(observedSops, liveSops[i].well);
+            if (liveSops[i].deltaB > budget) {
+                liveSops[i].deltaB = budget > 0 ? budget : int256(0);
+            }
+        }
+    }
+
+    function findDeltaB(
+        WellDeltaB[] memory observations,
+        address well
+    ) private pure returns (int256) {
+        for (uint256 i; i < observations.length; ++i) {
+            if (observations[i].well == well) return observations[i].deltaB;
+        }
+        return 0;
     }
 
     function quickSort(

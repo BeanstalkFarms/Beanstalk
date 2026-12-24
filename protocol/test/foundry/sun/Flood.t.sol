@@ -93,7 +93,7 @@ contract FloodTest is TestHelper {
         bs.mow(users[1], BEAN);
 
         uint256 userPlenty = bs.balanceOfPlenty(users[1], BEAN_ETH_WELL);
-        assertEq(userPlenty, 25595575914848452999);
+        assertEq(userPlenty, 25595575914848453008);
     }
 
     function testReducesRainRootsUponWithdrawal() public {
@@ -492,7 +492,7 @@ contract FloodTest is TestHelper {
 
         // tracks user plenty before update
         uint256 userPlenty = bs.balanceOfPlenty(users[1], sopWell);
-        assertEq(userPlenty, 38544532214605630101);
+        assertEq(userPlenty, 38544532214605630111);
 
         // tracks user plenty after update
         bs.mow(users[1], sopWell);
@@ -502,12 +502,12 @@ contract FloodTest is TestHelper {
         assertEq(userSop.lastSop, 9);
         assertEq(userSop.roots, 10004000e24);
         assertEq(userSop.farmerSops[0].well, sopWell);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 38544532214605630101);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 3852912056637907847);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 38544532214605630111);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 3852912056637907848057263);
 
         // tracks user2 plenty
         uint256 user2Plenty = bs.balanceOfPlenty(users[2], sopWell);
-        assertEq(user2Plenty, 38547120970363278477);
+        assertEq(user2Plenty, 38547120970363278487);
 
         // tracks user2 plenty after update
         bs.mow(users[2], sopWell);
@@ -515,8 +515,8 @@ contract FloodTest is TestHelper {
         assertEq(userSop.lastRain, 9);
         assertEq(userSop.lastSop, 9);
         assertEq(userSop.roots, 10006000e24);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 38547120970363278477);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 3852912056637907847);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 38547120970363278487);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 3852912056637907848057263);
     }
 
     function testWithCurrentBalances() public {
@@ -556,7 +556,7 @@ contract FloodTest is TestHelper {
 
         // tracks user plenty before update
         uint256 userPlenty = bs.balanceOfPlenty(users[1], sopWell);
-        assertEq(userPlenty, 25595575914848452999);
+        assertEq(userPlenty, 25595575914848453008);
 
         // tracks user plenty after update
         bs.mow(users[1], BEAN);
@@ -565,12 +565,12 @@ contract FloodTest is TestHelper {
         assertEq(userSop.lastRain, 6);
         assertEq(userSop.lastSop, 6);
         assertEq(userSop.roots, 10004000e24);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 25595575914848452999);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 2558534177813719812);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 25595575914848453008);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 2558534177813719812924830);
 
         // tracks user2 plenty
         uint256 user2Plenty = bs.balanceOfPlenty(users[2], sopWell);
-        assertEq(user2Plenty, 25595575914848452999);
+        assertEq(user2Plenty, 25595575914848453008);
 
         // tracks user2 plenty after update
         bs.mow(users[2], sopWell);
@@ -578,15 +578,15 @@ contract FloodTest is TestHelper {
         assertEq(userSop.lastRain, 6);
         assertEq(userSop.lastSop, 6);
         assertEq(userSop.roots, 10004000e24);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 25595575914848452999);
-        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 2558534177813719812);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plenty, 25595575914848453008);
+        assertEq(userSop.farmerSops[0].wellsPlenty.plentyPerRoot, 2558534177813719812924830);
 
         // claims user plenty
         bs.mow(users[2], sopWell);
         vm.prank(users[2]);
         bs.claimPlenty(sopWell, 0);
         assertEq(bs.balanceOfPlenty(users[2], sopWell), 0);
-        assertEq(IERC20(WETH).balanceOf(users[2]), 25595575914848452999);
+        assertEq(IERC20(WETH).balanceOf(users[2]), 25595575914848453008);
     }
 
     function testSopUsingRealSunrise() public {
@@ -870,6 +870,45 @@ contract FloodTest is TestHelper {
         bs.balanceOfPlenty(users[1], sopWell);
     }
 
+    /// @dev A Well is dewhitelisted after it Flooded, and a later Rain Floods another
+    /// Well. Accounts that were in the first Flood used to be unable to `mow`.
+    function testDewhitelistedWellPlentySurvivesLaterFlood() public {
+        setReserves(BEAN_ETH_WELL, 1_000_000e6, 1_100e18);
+        season.rainSunrise(); // start Rain
+        season.rainSunrise(); // Flood into the ETH Well
+
+        // users[1] processes the Flood. users[2] does not mow.
+        bs.mow(users[1], BEAN);
+        uint256 processedPlenty = bs.balanceOfPlenty(users[1], BEAN_ETH_WELL);
+        uint256 unprocessedPlenty = bs.balanceOfPlenty(users[2], BEAN_ETH_WELL);
+        assertGt(processedPlenty, 0);
+        assertGt(unprocessedPlenty, 0);
+
+        season.droughtSunrise();
+        vm.prank(BEANSTALK);
+        bs.dewhitelistToken(BEAN_ETH_WELL);
+
+        // A new Rain Floods only the wstETH Well.
+        setReserves(BEAN_WSTETH_WELL, 10_000e6, 11 ether);
+        season.rainSunrise(); // start Rain
+        season.rainSunrise(); // Flood into the wstETH Well
+        Season memory t = seasonGetters.time();
+        assertEq(t.lastSop, t.rainStart);
+        assertGt(seasonGetters.plentyPerRoot(t.rainStart, BEAN_WSTETH_WELL), 0);
+
+        bs.mow(users[1], BEAN);
+        bs.mow(users[2], BEAN);
+        assertEq(bs.balanceOfPlenty(users[1], BEAN_ETH_WELL), processedPlenty);
+        assertEq(bs.balanceOfPlenty(users[2], BEAN_ETH_WELL), unprocessedPlenty);
+
+        // Claiming everything includes the dewhitelisted Well.
+        uint256 wethBefore = IERC20(WETH).balanceOf(users[1]);
+        vm.prank(users[1]);
+        bs.claimAllPlenty(0);
+        assertEq(IERC20(WETH).balanceOf(users[1]) - wethBefore, processedPlenty);
+        assertEq(bs.balanceOfPlenty(users[1], BEAN_ETH_WELL), 0);
+    }
+
     // test making Beans harvestable
     function testHarvestablePodlineLessThanPointOnePercent(uint256 amount) public {
         setReserves(BEAN_ETH_WELL, 1000000e6, 1100e18);
@@ -1056,7 +1095,7 @@ contract FloodTest is TestHelper {
 
         uint256 balanceOfPlenty = bs.balanceOfPlenty(customUser, sopWell);
         // TODO: manually calculate this value to ensure it's correct
-        assertEq(17059168165054954010, balanceOfPlenty);
+        assertEq(17059168165054954017, balanceOfPlenty);
     }
 
     function test_Germinated() public {

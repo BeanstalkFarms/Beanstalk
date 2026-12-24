@@ -223,8 +223,10 @@ contract TokenFacet is Invariable, IERC1155Receiver, ReentrancyGuard {
         uint256 amount,
         LibTransfer.To mode
     ) external payable nonReentrant fundsSafu noOutFlow noSupplyChange {
+        uint256 outer = LibEth.enter();
         LibWeth.wrap(amount, mode);
         LibEth.refundEth();
+        LibEth.restore(outer);
     }
 
     /**

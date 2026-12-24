@@ -7,8 +7,8 @@ pragma solidity ^0.8.20;
 import "../../beanstalk/silo/PipelineConvertFacet.sol";
 import {SafeERC20, IERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {LibConvert} from "../../libraries/Convert/LibConvert.sol";
+import {LibConvertCapacity} from "../../libraries/Convert/LibConvertCapacity.sol";
 import {LibTractor} from "../../libraries/LibTractor.sol";
-import {LibConvert} from "../../libraries/Convert/LibConvert.sol";
 
 /**
  * @author pizzaman1337
@@ -23,13 +23,15 @@ contract MockPipelineConvertFacet is PipelineConvertFacet {
         address outputToken,
         uint256 outputTokenAmountInDirectionOfPeg
     ) external view returns (uint256 cumulativePenalty, LibConvert.PenaltyData memory pdCapacity) {
-        (cumulativePenalty, pdCapacity) = LibConvert.calculateConvertCapacityPenalty(
-            overallCappedDeltaB,
-            overallAmountInDirectionOfPeg,
-            inputToken,
-            inputTokenAmountInDirectionOfPeg,
-            outputToken,
-            outputTokenAmountInDirectionOfPeg
-        );
+        LibConvert.PenaltyData memory towardsPeg;
+        towardsPeg.overall = overallAmountInDirectionOfPeg;
+        towardsPeg.inputToken = inputTokenAmountInDirectionOfPeg;
+        towardsPeg.outputToken = outputTokenAmountInDirectionOfPeg;
+        return
+            LibConvert.calculateConvertCapacityPenalty(
+                overallCappedDeltaB,
+                towardsPeg,
+                LibConvertCapacity.load(LibConvert.getCappedDeltaBs(inputToken, outputToken))
+            );
     }
 }

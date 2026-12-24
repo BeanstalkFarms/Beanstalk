@@ -32,6 +32,16 @@ abstract contract ReentrancyGuard {
     }
 
     /**
+     * @notice Verify Beanstalk is not already entered, without locking entrance.
+     * @dev For functions that must be able to call back into Beanstalk, such as those that use
+     * Pipeline. Farm-like functions unlock entrance before each call, and so can use them.
+     */
+    modifier notEntered() {
+        require(s.sys.reentrantStatus != C.ENTERED, "ReentrancyGuard: reentrant call");
+        _;
+    }
+
+    /**
      * @notice Verify and lock both standard entrance and farming entrance.
      * @dev This modifier should be used on all functions that contain generalized Farm calls.
      */

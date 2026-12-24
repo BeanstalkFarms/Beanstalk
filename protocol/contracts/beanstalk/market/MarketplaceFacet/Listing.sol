@@ -135,15 +135,19 @@ contract Listing is PodTransfer {
         // Remove old listing and create new listing if necessary.
         delete s.sys.podListings[podListing.fieldId][podListing.index];
 
-        if (podReceiveAmount < podListing.podAmount) {
-            uint256 newIndex = podListing.index + podReceiveAmount + podListing.start;
+        uint256 remainingAmount = podListing.podAmount - podReceiveAmount;
+        uint256 newIndex = podListing.index + podReceiveAmount + podListing.start;
+        // A remainder smaller than the minimum fill amount could never be filled, so it is not
+        // listed (see below).
+        bool listRemainder = remainingAmount > 0 && remainingAmount >= podListing.minFillAmount;
+        if (listRemainder) {
             s.sys.podListings[podListing.fieldId][newIndex] = _hashListing(
                 PodListing(
                     podListing.lister,
                     podListing.fieldId,
                     newIndex,
                     0,
-                    podListing.podAmount - podReceiveAmount,
+                    remainingAmount,
                     podListing.pricePerPod,
                     podListing.maxHarvestableIndex,
                     podListing.minFillAmount,
@@ -161,6 +165,12 @@ contract Listing is PodTransfer {
             podReceiveAmount,
             beanPayAmount
         );
+
+        // `PodListingFilled` implies that the remainder is listed. Signal if it is not. The Pods
+        // stay in the lister's Plot, and can be listed again.
+        if (remainingAmount > 0 && !listRemainder) {
+            emit LibMarket.PodListingCancelled(podListing.lister, podListing.fieldId, newIndex);
+        }
 
         _transferPlot(
             podListing.lister,

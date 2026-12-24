@@ -5,7 +5,6 @@
 pragma solidity ^0.8.20;
 pragma abicoder v2;
 
-import {C} from "contracts/C.sol";
 import {AppStorage} from "contracts/beanstalk/storage/AppStorage.sol";
 import {GerminationSide} from "contracts/beanstalk/storage/System.sol";
 import {SafeERC20, IERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -164,8 +163,9 @@ contract TokenSilo is ReentrancyGuard {
         address account,
         address token,
         uint256 amount
-    ) internal returns (uint256 stalk, int96 stem) {
+    ) internal returns (uint256 bdv, int96 stem) {
         GerminationSide side;
+        uint256 stalk;
         (stalk, side) = LibTokenSilo.deposit(
             account,
             token,
@@ -173,6 +173,8 @@ contract TokenSilo is ReentrancyGuard {
             amount
         );
         LibSilo.mintGerminatingStalk(account, uint128(stalk), side);
+        // The initial Stalk is the BDV multiplied by `stalkIssuedPerBdv`.
+        bdv = stalk.div(LibTokenSilo.stalkIssuedPerBdv(token));
     }
 
     //////////////////////// WITHDRAW ////////////////////////
@@ -314,32 +316,8 @@ contract TokenSilo is ReentrancyGuard {
         uint256 stalk,
         GerminationSide side
     ) private {
-        // Deposited Earned Beans do not germinate. Thus, when withdrawing a Bean Deposit
-        // with a Germinating Stem, Beanstalk needs to determine how many of the Beans
-        // were Planted vs Deposited from a Circulating/Farm balance.
-        // If a Farmer's Germinating Stalk for a given Season is less than the number of
-        // Deposited Beans in that Season, then it is assumed that the excess Beans were
-        // Planted.
-        if (token == s.sys.tokens.bean) {
-            (uint256 germinatingStalk, uint256 earnedBeansStalk) = LibSilo.checkForEarnedBeans(
-                account,
-                stalk,
-                side
-            );
-            // set the bdv and amount accordingly to the stalk.
-            stalk = germinatingStalk;
-            uint256 earnedBeans = earnedBeansStalk.div(C.STALK_PER_BEAN);
-            amount = amount - earnedBeans;
-            // note: the 1 Bean = 1 BDV assumption cannot be made here for input `bdv`,
-            // as a user converting a germinating LP deposit into bean may have an inflated bdv.
-            // thus, amount and bdv are decremented by the earnedBeans (where the 1 Bean = 1 BDV assumption can be made).
-            bdv = bdv - earnedBeans;
-
-            // burn the earned bean stalk (which is active).
-            LibSilo.burnActiveStalk(account, earnedBeansStalk);
-            // calculate earnedBeans and decrement totalDeposited.
-            LibTokenSilo.decrementTotalDeposited(s.sys.tokens.bean, earnedBeans, earnedBeans);
-        }
+        // Earned Beans are Planted at a non-Germinating Stem (see {ClaimFacet._plant}), so all of
+        // the Stalk of a Germinating Deposit is Germinating, including for Bean.
         // Decrement from total germinating.
         LibTokenSilo.decrementTotalGerminating(token, amount, bdv, side); // Decrement total Germinating in the silo.
         LibSilo.burnGerminatingStalk(account, uint128(stalk), side); // Burn stalk and roots associated with the stalk.
@@ -361,6 +339,9 @@ contract TokenSilo is ReentrancyGuard {
         int96 stem,
         uint256 amount
     ) internal returns (uint256) {
+        // A transfer of 0 needs no allowance, so it must not be able to change any balance.
+        require(amount > 0, "Silo: amount is 0");
+        require(recipient != address(0), "Silo: transfer to the zero address");
         if (sender != LibTractor._user()) {
             LibSiloPermit._spendDepositAllowance(sender, LibTractor._user(), token, amount);
         }
@@ -388,17 +369,6 @@ contract TokenSilo is ReentrancyGuard {
         if (side == GerminationSide.NOT_GERMINATING) {
             LibSilo.transferStalk(sender, recipient, initialStalk.add(activeStalk));
         } else {
-            if (token == s.sys.tokens.bean) {
-                (uint256 senderGerminatingStalk, uint256 senderEarnedBeansStalk) = LibSilo
-                    .checkForEarnedBeans(sender, initialStalk, side);
-                // if initial stalk is greater than the sender's germinating stalk, then the sender is sending an
-                // Earned Bean Deposit. The active stalk is incremented and the
-                // initial stalk is decremented by the sender's earnedBeansStalk.
-                if (initialStalk > senderGerminatingStalk) {
-                    activeStalk = activeStalk.add(senderEarnedBeansStalk);
-                    initialStalk = initialStalk.sub(senderEarnedBeansStalk);
-                }
-            }
             LibSilo.transferGerminatingStalk(sender, recipient, initialStalk, side);
             if (activeStalk > 0) {
                 LibSilo.transferStalk(sender, recipient, activeStalk);

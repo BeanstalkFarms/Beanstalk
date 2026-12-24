@@ -132,6 +132,8 @@ library LibUsdOracle {
                     ? uint128(10 ** IERC20Decimals(token).decimals())
                     : uint128(10 ** tokenDecimals)
             );
+            // `getTwap` returns 0 on failure. Return 0, rather than dividing by 0 below.
+            if (tokenPrice == 0) return 0;
 
             // call chainlink oracle from the OracleImplmentation contract
             Implementation memory chainlinkOracle = s.sys.oracleImplementation[chainlinkToken];

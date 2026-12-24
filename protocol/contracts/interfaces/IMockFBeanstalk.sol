@@ -1096,6 +1096,10 @@ interface IMockFBeanstalk {
 
     function getFertilizerMerkleRoot() external pure returns (bytes32);
 
+    function getFertilizerOut(
+        uint256 tokenAmountIn
+    ) external view returns (uint256 fertilizerAmountOut, uint256 lpAmountOut);
+
     function getFertilizers() external view returns (Supply[] memory fertilizers);
 
     function getFirst() external view returns (uint128);
@@ -1196,6 +1200,8 @@ interface IMockFBeanstalk {
         address tokenIn,
         address tokenOut
     ) external view returns (uint256 amountIn);
+
+    function getMissingConvertOutput(address well, bool fromBeans) external view returns (uint256);
 
     function getMaxBeanMaxLpGpPerBdvRatio() external view returns (uint256);
 
@@ -1712,6 +1718,24 @@ interface IMockFBeanstalk {
         int96[] calldata stems,
         uint256[] calldata amounts,
         address outputToken,
+        AdvancedPipeCall[] memory advancedPipeCalls
+    )
+        external
+        payable
+        returns (
+            int96 toStem,
+            uint256 fromAmount,
+            uint256 toAmount,
+            uint256 fromBdv,
+            uint256 toBdv
+        );
+
+    function pipelineConvertWithStalkSlippage(
+        address inputToken,
+        int96[] calldata stems,
+        uint256[] calldata amounts,
+        address outputToken,
+        uint256 maxGrownStalkLoss,
         AdvancedPipeCall[] memory advancedPipeCalls
     )
         external

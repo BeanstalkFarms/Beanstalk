@@ -6,6 +6,7 @@ pragma solidity ^0.8.20;
 import "../../interfaces/IWETH.sol";
 import "../LibTractor.sol";
 import "./LibTransfer.sol";
+import {LibEth} from "./LibEth.sol";
 
 /**
  * @author publius
@@ -29,6 +30,7 @@ library LibWeth {
     }
 
     function deposit(uint256 amount) private {
+        require(amount <= LibEth.availableEth(), "Weth: Not enough Ether");
         IWETH(WETH).deposit{value: amount}();
     }
 

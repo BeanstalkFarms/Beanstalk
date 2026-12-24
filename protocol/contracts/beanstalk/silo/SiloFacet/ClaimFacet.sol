@@ -13,6 +13,7 @@ import {LibWell, IWell} from "contracts/libraries/Well/LibWell.sol";
 import {LibTransfer} from "contracts/libraries/Token/LibTransfer.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {LibTokenSilo} from "contracts/libraries/Silo/LibTokenSilo.sol";
+import {LibGerminate} from "contracts/libraries/Silo/LibGerminate.sol";
 import {ReentrancyGuard} from "contracts/beanstalk/ReentrancyGuard.sol";
 import {LibRedundantMath256} from "contracts/libraries/LibRedundantMath256.sol";
 import {LibWhitelistedTokens} from "contracts/libraries/Silo/LibWhitelistedTokens.sol";
@@ -79,7 +80,8 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
     function claimAllPlenty(
         LibTransfer.To toMode
     ) external payable fundsSafu noSupplyChange nonReentrant {
-        address[] memory tokens = LibWhitelistedTokens.getWhitelistedWellLpTokens();
+        // includes Wells that were dewhitelisted after a Flood, such that their Plenty is claimed too.
+        address[] memory tokens = LibWhitelistedTokens.getSoppableWellLpTokens();
         for (uint i; i < tokens.length; i++) {
             _claimPlenty(LibTractor._user(), tokens[i], toMode);
         }
@@ -142,8 +144,8 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
      * yet earning the Farmer new Stalk. In other words, Seeds do NOT automatically
      * compound; they must first be Planted with {plant}.
      *
-     * In practice, when Seeds are Planted, all Earned Beans are Deposited in
-     * the current Season.
+     * In practice, when Seeds are Planted, all Earned Beans are Deposited at
+     * the highest non-Germinating Stem, so they never Germinate.
      */
     function plant()
         external
@@ -166,7 +168,7 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
      * For more info on Planting, see: {SiloFacet-plant}
      */
 
-    function _plant(address account) internal returns (uint256 beans, int96 stemTip) {
+    function _plant(address account) internal returns (uint256 beans, int96 stem) {
         // Need to Mow for `account` before we calculate the balance of
         // Earned Beans.
 
@@ -175,8 +177,14 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
 
         // Calculate balance of Earned Beans.
         beans = LibSilo._balanceOfEarnedBeans(accountStalk, s.accts[account].roots);
-        stemTip = LibTokenSilo.stemTipForToken(s.sys.tokens.bean);
-        if (beans == 0) return (0, stemTip);
+
+        // Earned Beans do not Germinate: their Stalk is minted during Sunrise and is already active.
+        // Deposit them at the highest non-Germinating Stem, so the Deposit is never treated as
+        // Germinating when it is Withdrawn, Transferred or Converted.
+        // The Germinating Stem is > 0 for Bean, as a Plant cannot happen before the 3rd Season.
+        LibGerminate.GermStem memory gs = LibGerminate.getGerminatingStem(s.sys.tokens.bean);
+        stem = gs.germinatingStem - 1;
+        if (beans == 0) return (0, stem);
 
         // Reduce the Silo's supply of Earned Beans.
         // SafeCast unnecessary because beans is <= s.sys.silo.earnedBeans.
@@ -186,7 +194,7 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
         LibTokenSilo.addDepositToAccount(
             account,
             s.sys.tokens.bean,
-            stemTip,
+            stem,
             beans, // amount
             beans, // bdv
             LibTokenSilo.Transfer.emitTransferSingle
@@ -200,8 +208,14 @@ contract ClaimFacet is Invariable, ReentrancyGuard {
         // for gas savings.
         uint256 stalk = beans.mul(C.STALK_PER_BEAN);
         s.accts[account].stalk = accountStalk.add(stalk);
-
         emit StalkBalanceChanged(account, int256(stalk), 0);
+
+        // `account` was just Mown to the Stem Tip, so the Grown Stalk between `stem` and the
+        // Stem Tip (about one Season's worth) would otherwise never be minted. Mint it now, as a
+        // Mow of the new Deposit would. Note: 1 Bean = 1 BDV.
+        uint256 grownStalk = LibSilo._balanceOfGrownStalk(stem, gs.stemTip, uint128(beans));
+        LibSilo.mintActiveStalk(account, grownStalk);
+
         emit Plant(account, beans);
     }
 }

@@ -300,8 +300,12 @@ library LibSilo {
      * @notice Decrements the Stalk and Roots of `sender` and increments the Stalk
      * and Roots of `recipient` by the same amount.
      *
+     * @dev Returns early if there is no Stalk to transfer. Otherwise a `sender` that holds Roots
+     * but no Stalk would match the "transfer everything" case below and lose all of its Roots.
      */
     function transferStalk(address sender, address recipient, uint256 stalk) internal {
+        if (stalk == 0) return;
+
         AppStorage storage s = LibAppStorage.diamondStorage();
         uint256 roots;
         roots = stalk == s.accts[sender].stalk
@@ -370,50 +374,16 @@ library LibSilo {
 
         if (ar.odd.bdv > 0) {
             uint256 initialStalk = ar.odd.bdv.mul(stalkPerBDV);
-            if (token == s.sys.tokens.bean) {
-                // check whether the Germinating Stalk transferred exceeds the farmers
-                // Germinating Stalk. If so, the difference is considered from Earned
-                // Beans. Deduct the odd BDV and increment the activeBDV by the difference.
-                (uint256 senderGerminatingStalk, uint256 earnedBeansStalk) = checkForEarnedBeans(
-                    sender,
-                    initialStalk,
-                    GerminationSide.ODD
-                );
-                if (earnedBeansStalk > 0) {
-                    // increment the active stalk by the earned beans active stalk.
-                    // decrement the germinatingStalk stalk by the earned beans active stalk.
-                    ar.active.stalk = ar.active.stalk.add(earnedBeansStalk);
-                    initialStalk = senderGerminatingStalk;
-                }
-            }
             transferGerminatingStalk(sender, recipient, initialStalk, GerminationSide.ODD);
         }
-
         if (ar.even.bdv > 0) {
             uint256 initialStalk = ar.even.bdv.mul(stalkPerBDV);
-            if (token == s.sys.tokens.bean) {
-                // check whether the Germinating Stalk transferred exceeds the farmers
-                // Germinating Stalk. If so, the difference is considered from Earned
-                // Beans. Deduct the even BDV and increment the active BDV by the difference.
-                (uint256 senderGerminatingStalk, uint256 earnedBeansStalk) = checkForEarnedBeans(
-                    sender,
-                    initialStalk,
-                    GerminationSide.EVEN
-                );
-                if (earnedBeansStalk > 0) {
-                    // increment the active stalk by the earned beans active stalk.
-                    // decrement the germinatingStalk stalk by the earned beans active stalk.
-                    ar.active.stalk = ar.active.stalk.add(earnedBeansStalk);
-                    initialStalk = senderGerminatingStalk;
-                }
-            }
-
             transferGerminatingStalk(sender, recipient, initialStalk, GerminationSide.EVEN);
         }
 
         // a Germinating Deposit may have Grown Stalk (which is not Germinating),
         // but the base Stalk is still Germinating.
-        // Grown Stalk from non-Germinating Deposits, and base stalk from Earned Bean Deposits.
+        // Grown Stalk from non-Germinating Deposits.
         // base stalk from non-germinating deposits.
         // grown stalk from Even Germinating Deposits.
         // grown stalk from Odd Germinating Deposits.
@@ -448,16 +418,6 @@ library LibSilo {
 
         uint32 currentSeason = s.sys.season.current;
 
-        // End account germination.
-        uint256 firstGerminatingRoots;
-        if (lastUpdate < currentSeason) {
-            firstGerminatingRoots = LibGerminate.endAccountGermination(
-                account,
-                lastUpdate,
-                currentSeason
-            );
-        }
-
         // sop data only needs to be updated once per season,
         // if it started raining and it's still raining, or there was a sop
 
@@ -468,8 +428,14 @@ library LibSilo {
             ) {
                 // Increments `plenty` for `account` if a Flood has occured.
                 // Saves Rain Roots for `account` if it is Raining.
-                LibFlood.handleRainAndSops(account, lastUpdate, firstGerminatingRoots);
+                LibFlood.handleRainAndSops(account, lastUpdate);
             }
+        }
+
+        // End account germination. This is done after Flood accounting, which needs to know which
+        // of the account's germinating Roots had matured when each Rain started.
+        if (lastUpdate < currentSeason) {
+            LibGerminate.endAccountGermination(account, lastUpdate, currentSeason);
         }
 
         // Calculate the amount of Grown Stalk claimable by `account`.
@@ -692,6 +658,8 @@ library LibSilo {
         int96 endStem,
         uint128 bdv
     ) internal pure returns (uint256) {
+        // A negative difference would be cast to a very large amount of Stalk.
+        require(startStem <= endStem, "Silo: Invalid stem.");
         return uint256(uint96(endStem.sub(startStem))).mul(bdv);
     }
 
@@ -725,29 +693,5 @@ library LibSilo {
         if (beans > s.sys.silo.earnedBeans) return s.sys.silo.earnedBeans;
 
         return beans;
-    }
-
-    /**
-     * @notice Returns the amount of Germinating Stalk
-     * for a given GerminationSide enum.
-     * @dev When a Farmer attempts to withdraw Beans from a Deposit that has a Germinating Stem,
-     * `checkForEarnedBeans` is called to determine how many of the Beans were Planted vs Deposited.
-     * If a Farmer withdraws a Germinating Deposit with Earned Beans, only subtract the Germinating Beans
-     * from the Germinating Balances
-     * @return germinatingStalk stalk that is germinating for a given GerminationSide enum.
-     * @return earnedBeanStalk the earned bean portion of stalk for a given GerminationSide enum.
-     */
-    function checkForEarnedBeans(
-        address account,
-        uint256 stalk,
-        GerminationSide side
-    ) internal view returns (uint256 germinatingStalk, uint256 earnedBeanStalk) {
-        AppStorage storage s = LibAppStorage.diamondStorage();
-        uint256 farmerGerminatingStalk = s.accts[account].germinatingStalk[side];
-        if (stalk > farmerGerminatingStalk) {
-            return (farmerGerminatingStalk, stalk.sub(farmerGerminatingStalk));
-        } else {
-            return (stalk, 0);
-        }
     }
 }

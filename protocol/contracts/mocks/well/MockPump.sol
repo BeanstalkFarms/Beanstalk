@@ -7,6 +7,7 @@ pragma solidity ^0.8.20;
 
 import {IInstantaneousPump} from "contracts/interfaces/basin/pumps/IInstantaneousPump.sol";
 import {ICumulativePump} from "contracts/interfaces/basin/pumps/ICumulativePump.sol";
+import {IWell} from "contracts/interfaces/basin/IWell.sol";
 
 /**
  * @title Mock Pump
@@ -21,6 +22,21 @@ contract MockPump is IInstantaneousPump, ICumulativePump {
 
     mapping(address => ReservesData) reservesData;
 
+    /// @dev While frozen, updates from Wells are ignored. This is how a Pump behaves once it
+    /// has been updated in a block: later trades in that block do not move what it reports.
+    bool public frozen;
+
+    function setFrozen(bool _frozen) external {
+        frozen = _frozen;
+    }
+
+    /// @dev Wells that had the same price for so long that every price of the Pump is their current one.
+    mapping(address => bool) settled;
+
+    function setSettled(address well, bool _settled) external {
+        settled[well] = _settled;
+    }
+
     function setInstantaneousReserves(address well, uint[] memory _instantaneousReserves) external {
         reservesData[well].instantaneousReserves = _instantaneousReserves;
     }
@@ -29,13 +45,21 @@ contract MockPump is IInstantaneousPump, ICumulativePump {
         address well,
         bytes memory
     ) external view override returns (uint[] memory reserves) {
+        if (settled[well]) return IWell(well).getReserves();
         return reservesData[well].instantaneousReserves;
+    }
+
+    /// @dev Sets the capped reserves alone, for a Pump whose capped reserves and moving
+    /// average have followed a price for different lengths of time.
+    function setCappedReserves(address well, uint[] memory _cappedReserves) external {
+        reservesData[well].cappedReserves = _cappedReserves;
     }
 
     function readCappedReserves(
         address well,
         bytes memory
     ) external view returns (uint[] memory reserves) {
+        if (settled[well]) return IWell(well).getReserves();
         return reservesData[well].cappedReserves;
     }
 
@@ -55,6 +79,7 @@ contract MockPump is IInstantaneousPump, ICumulativePump {
 
     // this function gets called from the well, msg.sender is the well
     function update(uint256[] memory _reserves, bytes memory data) external {
+        if (frozen) return;
         _update(msg.sender, _reserves, data);
     }
 

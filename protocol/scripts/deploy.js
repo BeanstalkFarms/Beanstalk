@@ -384,13 +384,15 @@ async function getFacetData(mock = true) {
     "LibLockedUnderlying",
     "LibWellMinting",
     "LibGerminate",
+    "LibConvertCapacity",
     "LibPipelineConvert",
     "LibSilo",
     "LibShipping",
     "LibFlood",
     "LibTokenSilo",
     "LibEvaluate",
-    "LibSiloPermit"
+    "LibSiloPermit",
+    "LibFertilizerPrice"
   ];
 
   // A mapping of facet to public library names that will be linked to it.
@@ -406,20 +408,23 @@ async function getFacetData(mock = true) {
       "LibEvaluate"
     ],
     ConvertFacet: ["LibConvert", "LibPipelineConvert", "LibSilo", "LibTokenSilo"],
+    ConvertGettersFacet: ["LibConvertCapacity"],
     PipelineConvertFacet: ["LibPipelineConvert", "LibSilo", "LibTokenSilo"],
     UnripeFacet: ["LibLockedUnderlying"],
     SeasonGettersFacet: ["LibLockedUnderlying", "LibWellMinting"],
     SiloFacet: ["LibSilo", "LibTokenSilo", "LibSiloPermit"],
     EnrootFacet: ["LibSilo", "LibTokenSilo"],
     ClaimFacet: ["LibSilo", "LibTokenSilo"],
-    GaugeGettersFacet: ["LibLockedUnderlying"]
+    GaugeGettersFacet: ["LibLockedUnderlying"],
+    FertilizerFacet: ["LibFertilizerPrice"]
   };
 
   // A mapping of external libraries to external libraries that need to be linked.
   // note: if a library depends on another library, the dependency will need to come
   // before itself in `libraryNames`
   libraryLinks = {
-    LibEvaluate: ["LibLockedUnderlying"]
+    LibEvaluate: ["LibLockedUnderlying"],
+    LibPipelineConvert: ["LibConvertCapacity"]
   };
 
   return [facets, libraryNames, facetLibraries, libraryLinks];

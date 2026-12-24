@@ -336,6 +336,9 @@ library LibWell {
         returns (uint256 lpTokenSupply) {
             address nonBeanToken = address(IWell(well).tokens()[nonBeanIndex]);
             uint256 oldReserve = reserves[nonBeanIndex];
+
+            // A Well with fewer Beans than this has no price that means anything.
+            if (reserves[beanIndex] < C.WELL_MINIMUM_BEAN_BALANCE) return 0;
             reserves[beanIndex] = reserves[beanIndex] + BEAN_UNIT;
 
             try
@@ -348,6 +351,8 @@ library LibWell {
             returns (uint256 newReserve) {
                 // Measure the delta of the non bean reserve.
                 // Due to the invariant of the well function, old reserve > new reserve.
+                // If the Well is too small or imbalanced for 1 Bean to buy anything, there is no price.
+                if (newReserve >= oldReserve) return 0;
                 uint256 delta = oldReserve - newReserve;
                 price = (10 ** (IERC20Decimals(nonBeanToken).decimals() + 6)) / delta;
             } catch {

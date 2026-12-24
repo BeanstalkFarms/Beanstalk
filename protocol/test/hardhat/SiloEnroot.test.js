@@ -124,8 +124,9 @@ describe("Silo Enroot", function () {
           .connect(owner)
           .addUnderlying(UNRIPE_BEAN, to6("5000").sub(to6("10000").mul(toBN(pru)).div(to18("1"))));
 
-        this.stem0 = "-2000000";
-        this.stem1 = "0";
+        // Two Seasons of grown Stalk below the germinating stem, so neither Deposit is germinating.
+        this.stem0 = "-6000000";
+        this.stem1 = "-4000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_BEAN, to6("5"), this.stem0, "927823", 0);
@@ -224,8 +225,8 @@ describe("Silo Enroot", function () {
         await mockBeanstalk.deployStemsUpgrade();
         await mockBeanstalk.connect(owner).addUnderlying(UNRIPE_BEAN, to6("1000"));
 
-        // deposit amount at stem 0, at bdv of "1855646". This is the bdv from previous mock tests.
-        const stem = "0";
+        // deposit amount at a non-germinating stem, at bdv of "1855646". This is the bdv from previous mock tests.
+        const stem = "-4000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_BEAN, to6("10"), stem, "1855646", 0);
@@ -237,16 +238,16 @@ describe("Silo Enroot", function () {
         expect(await beanstalk.getTotalDepositedBdv(UNRIPE_BEAN)).to.eq(
           pruneToStalk(to6("10")).add(toStalk("0.0000005")).div("10000")
         );
-        expect(await beanstalk.totalStalk()).to.eq(toStalk("2.355646"));
+        expect(await beanstalk.totalStalk()).to.eq(toStalk("2.355846"));
       });
 
       it("properly updates the user balance", async function () {
-        expect(await beanstalk.totalStalk()).to.eq(toStalk("2.355646"));
+        expect(await beanstalk.totalStalk()).to.eq(toStalk("2.355846"));
         expect(await beanstalk.balanceOfGerminatingStalk(user.address)).to.eq("0");
       });
 
       it("properly removes the crate", async function () {
-        let dep = await beanstalk.getDeposit(user.address, UNRIPE_BEAN, 0);
+        let dep = await beanstalk.getDeposit(user.address, UNRIPE_BEAN, "-4000000");
 
         expect(dep[0]).to.equal(to6("10"));
         expect(dep[1]).to.equal(prune(to6("10")).add(to6("0.5")));
@@ -255,10 +256,16 @@ describe("Silo Enroot", function () {
       it("emits Remove and Add Deposit event", async function () {
         await expect(this.result)
           .to.emit(beanstalk, "RemoveDeposit")
-          .withArgs(user.address, UNRIPE_BEAN, 0, to6("5"), "927823");
+          .withArgs(user.address, UNRIPE_BEAN, "-4000000", to6("5"), "927823");
         await expect(this.result)
           .to.emit(beanstalk, "AddDeposit")
-          .withArgs(user.address, UNRIPE_BEAN, 0, to6("5"), prune(to6("5")).add(to6("0.5")));
+          .withArgs(
+            user.address,
+            UNRIPE_BEAN,
+            "-4000000",
+            to6("5"),
+            prune(to6("5")).add(to6("0.5"))
+          );
       });
     });
 
@@ -270,13 +277,13 @@ describe("Silo Enroot", function () {
           .connect(owner)
           .addUnderlying(UNRIPE_BEAN, to6("5000").sub(to6("10000").mul(toBN(pru)).div(to18("1"))));
 
-        // deposit amount at stem 0, at bdv of "1855646". This is the bdv from previous mock tests.
-        const stem = "0";
+        // deposit amount at a non-germinating stem, at bdv of "1855646". This is the bdv from previous mock tests.
+        const stem = "-4000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_BEAN, to6("10"), stem, "1855646", 0);
 
-        this.result = await beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, "0", to6("10"));
+        this.result = await beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, stem, to6("10"));
       });
 
       it("properly updates the total balances", async function () {
@@ -286,15 +293,15 @@ describe("Silo Enroot", function () {
         expect(await beanstalk.getTotalDepositedBdv(UNRIPE_BEAN)).to.eq(to6("5"));
         expect(await beanstalk.getGerminatingTotalDepositedBdv(UNRIPE_BEAN)).to.eq("0");
 
-        expect(await beanstalk.totalStalk()).to.eq(toStalk("5.001"));
+        expect(await beanstalk.totalStalk()).to.eq(toStalk("5.0022577416"));
       });
 
       it("properly updates the user balance", async function () {
-        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("5.001"));
+        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("5.0022577416"));
       });
 
       it("properly removes the crate", async function () {
-        let dep = await beanstalk.getDeposit(user.address, UNRIPE_BEAN, 0);
+        let dep = await beanstalk.getDeposit(user.address, UNRIPE_BEAN, "-4000000");
         expect(dep[0]).to.equal(to6("10"));
         expect(dep[1]).to.equal(to6("5"));
       });
@@ -302,10 +309,10 @@ describe("Silo Enroot", function () {
       it("emits Remove and Add Deposit event", async function () {
         await expect(this.result)
           .to.emit(beanstalk, "RemoveDeposit")
-          .withArgs(user.address, UNRIPE_BEAN, 0, to6("10"), "1855646");
+          .withArgs(user.address, UNRIPE_BEAN, "-4000000", to6("10"), "1855646");
         await expect(this.result)
           .to.emit(beanstalk, "AddDeposit")
-          .withArgs(user.address, UNRIPE_BEAN, 0, to6("10"), to6("5"));
+          .withArgs(user.address, UNRIPE_BEAN, "-4000000", to6("10"), to6("5"));
       });
     });
 
@@ -317,12 +324,12 @@ describe("Silo Enroot", function () {
           .connect(owner)
           .addUnderlying(UNRIPE_BEAN, to6("5000").sub(to6("10000").mul(toBN(pru)).div(to18("1"))));
 
-        stem0 = "-2000000";
+        stem0 = "-6000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_BEAN, to6("5"), stem0, "927823", 0);
 
-        stem1 = "0";
+        stem1 = "-4000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_BEAN, to6("5"), stem1, "927823", 0);
@@ -341,23 +348,23 @@ describe("Silo Enroot", function () {
       it("properly updates the total balances", async function () {
         expect(await beanstalk.getTotalDeposited(UNRIPE_BEAN)).to.eq(to6("10"));
         expect(await beanstalk.getTotalDepositedBdv(UNRIPE_BEAN)).to.eq(to6("5"));
-        expect(await beanstalk.totalStalk()).to.eq(toStalk("5.0005"));
+        expect(await beanstalk.totalStalk()).to.eq(toStalk("5.0017577416"));
       });
 
       it("properly updates the user balance", async function () {
-        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("5.0005"));
+        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("5.0017577416"));
       });
 
       it("properly removes the crate", async function () {
-        const stem10 = "-2000000";
+        const stem10 = "-6000000";
         let dep = await beanstalk.getDeposit(user.address, UNRIPE_BEAN, stem10);
         expect(dep[0]).to.equal(to6("5"));
         expect(dep[1]).to.equal(to6("2.5"));
       });
 
       it("emits Remove and Add Deposits event", async function () {
-        const stem10 = "-2000000";
-        const stem11 = "0";
+        const stem10 = "-6000000";
+        const stem11 = "-4000000";
         await expect(this.result)
           .to.emit(beanstalk, "RemoveDeposits")
           .withArgs(user.address, UNRIPE_BEAN, [stem10, stem11], [to6("5"), to6("5")], to6("10"), [
@@ -385,12 +392,12 @@ describe("Silo Enroot", function () {
         await mockBeanstalk.connect(owner).addUnripeToken(UNRIPE_LP, BEAN_WSTETH_WELL, ZERO_BYTES);
         await mockBeanstalk.lightSunrise();
         await mockBeanstalk.deployStemsUpgrade();
-        stem0 = "-4000000";
+        stem0 = "-8000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_LP, to6("10"), stem0, "1855646", 0);
 
-        stem1 = "0";
+        stem1 = "-4000000";
         await mockBeanstalk
           .connect(user)
           .depositAtStemAndBdv(UNRIPE_LP, to6("10"), stem1, "1855646", 0);
@@ -406,20 +413,20 @@ describe("Silo Enroot", function () {
 
       it("properly updates the total balances", async function () {
         expect(await beanstalk.getTotalDeposited(UNRIPE_LP)).to.eq(to6("20"));
-        expect(await beanstalk.totalStalk()).to.eq(toStalk("234.7697275564000000"));
+        expect(await beanstalk.totalStalk()).to.eq(toStalk("234.8621321528"));
       });
 
       it("properly updates the user balance", async function () {
-        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("234.7697275564000000"));
+        expect(await beanstalk.balanceOfStalk(user.address)).to.eq(toStalk("234.8621321528"));
       });
 
       it("properly updates the crate", async function () {
         const bdv = await beanstalk.bdv(UNRIPE_LP, to6("20"));
-        const stem10 = "-4000000";
+        const stem10 = "-8000000";
         let dep = await beanstalk.getDeposit(user.address, UNRIPE_LP, stem10);
         expect(dep[0]).to.equal(to6("10"));
         expect(dep[1]).to.equal(bdv.div("2"));
-        const stem11 = "0";
+        const stem11 = "-4000000";
         dep = await beanstalk.getDeposit(user.address, UNRIPE_LP, stem11);
         expect(dep[0]).to.equal(to6("10"));
         expect(dep[1]).to.equal(bdv.sub("1").div("2").add("1"));
@@ -427,6 +434,84 @@ describe("Silo Enroot", function () {
 
       it("omits TransferBatch event", async function () {
         await expect(this.result).to.not.emit(beanstalk, "TransferBatch");
+      });
+    });
+
+    describe("germinating Deposits", async function () {
+      beforeEach(async function () {
+        await mockBeanstalk.deployStemsUpgrade();
+        await this.unripeBeans.connect(user2).mint(user2.address, to6("10"));
+        await this.unripeBeans.connect(user2).approve(beanstalk.address, to18("10000"));
+
+        // Real Deposits in the same Season, so both are tracked in the germinating totals.
+        this.stem = await beanstalk.stemTipForToken(UNRIPE_BEAN);
+        await beanstalk.connect(user).deposit(UNRIPE_BEAN, to6("10"), EXTERNAL);
+        await beanstalk.connect(user2).deposit(UNRIPE_BEAN, to6("10"), EXTERNAL);
+        this.ogBdv = (await beanstalk.getDeposit(user.address, UNRIPE_BEAN, this.stem))[1];
+
+        // Raise the BDV of Unripe Bean while the Deposits are germinating.
+        await mockBeanstalk.connect(owner).addUnderlying(UNRIPE_BEAN, to6("1000"));
+        expect(await beanstalk.bdv(UNRIPE_BEAN, to6("10"))).to.be.gt(this.ogBdv);
+      });
+
+      it("enrootDeposit reverts while the Deposit is germinating", async function () {
+        await expect(
+          beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, this.stem, to6("10"))
+        ).to.be.revertedWith("Silo: Enroot deposit is germinating.");
+      });
+
+      it("enrootDeposit still reverts after one Season", async function () {
+        await mockBeanstalk.siloSunrise(0);
+        await expect(
+          beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, this.stem, to6("10"))
+        ).to.be.revertedWith("Silo: Enroot deposit is germinating.");
+      });
+
+      it("enrootDeposits reverts if any Deposit is germinating", async function () {
+        const oldStem = "-4000000";
+        await mockBeanstalk
+          .connect(user)
+          .depositAtStemAndBdv(UNRIPE_BEAN, to6("5"), oldStem, "927823", 0);
+
+        await expect(
+          beanstalk
+            .connect(user)
+            .enrootDeposits(UNRIPE_BEAN, [oldStem, this.stem], [to6("5"), to6("10")])
+        ).to.be.revertedWith("Silo: Enroot deposit is germinating.");
+
+        // The non-germinating Deposit alone can still be enrooted.
+        await expect(beanstalk.connect(user).enrootDeposits(UNRIPE_BEAN, [oldStem], [to6("5")])).to
+          .not.be.reverted;
+      });
+
+      it("enrootDeposit succeeds once germination ends", async function () {
+        await mockBeanstalk.siloSunrise(0);
+        await mockBeanstalk.siloSunrise(0);
+
+        const newBdv = await beanstalk.bdv(UNRIPE_BEAN, to6("10"));
+        await beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, this.stem, to6("10"));
+        expect((await beanstalk.getDeposit(user.address, UNRIPE_BEAN, this.stem))[1]).to.eq(newBdv);
+        expect(await beanstalk.balanceOfGerminatingStalk(user.address)).to.eq("0");
+
+        // Both Deposits can be fully withdrawn after the Enroot.
+        await beanstalk.connect(user).withdrawDeposit(UNRIPE_BEAN, this.stem, to6("10"), EXTERNAL);
+        await beanstalk.connect(user2).withdrawDeposit(UNRIPE_BEAN, this.stem, to6("10"), EXTERNAL);
+        expect(await beanstalk.getTotalDeposited(UNRIPE_BEAN)).to.eq("0");
+        expect(await beanstalk.getTotalDepositedBdv(UNRIPE_BEAN)).to.eq("0");
+      });
+
+      it("another depositor can withdraw a germinating Deposit in full", async function () {
+        // An Enroot of a germinating Deposit followed by
+        // its withdrawal used to leave the germinating totals short, so the last
+        // depositor in that Season could not withdraw until germination ended.
+        await expect(
+          beanstalk.connect(user).enrootDeposit(UNRIPE_BEAN, this.stem, to6("10"))
+        ).to.be.revertedWith("Silo: Enroot deposit is germinating.");
+        await beanstalk.connect(user).withdrawDeposit(UNRIPE_BEAN, this.stem, to6("10"), EXTERNAL);
+
+        await beanstalk.connect(user2).withdrawDeposit(UNRIPE_BEAN, this.stem, to6("10"), EXTERNAL);
+        expect(await beanstalk.getGerminatingTotalDeposited(UNRIPE_BEAN)).to.eq("0");
+        expect(await beanstalk.getGerminatingTotalDepositedBdv(UNRIPE_BEAN)).to.eq("0");
       });
     });
   });

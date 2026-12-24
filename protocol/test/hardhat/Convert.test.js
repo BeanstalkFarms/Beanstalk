@@ -509,6 +509,82 @@ describe("Convert", function () {
     });
   });
 
+  // Enroot credits Grown Stalk on a BDV increase from the Deposit's stem, so a lowered Unripe
+  // Deposit must keep its stem. Otherwise a dip and recovery mints Stalk that nothing backs.
+  describe("anti lambda convert bdv decrease on an unripe token", async function () {
+    beforeEach(async function () {
+      // Register the test token as Unripe; its BDV selectors stay the mock ones.
+      await mockBeanstalk.addUnripeToken(this.newSiloToken.address, bean.address, ethers.constants.HashZero);
+
+      await this.newSiloToken.mint(userAddress, "10000000");
+      await this.newSiloToken.connect(user).approve(mockBeanstalk.address, "1000000000");
+      await mockBeanstalk.connect(user).deposit(this.newSiloToken.address, "100", EXTERNAL);
+      this.stem = await mockBeanstalk.stemTipForToken(this.newSiloToken.address);
+      await endGermination();
+
+      await mockBeanstalk.mow(userAddress, this.newSiloToken.address);
+      this.stemTip = await mockBeanstalk.stemTipForToken(this.newSiloToken.address);
+      this.userStalkBefore = await mockBeanstalk.balanceOfStalk(userAddress);
+      this.totalStalkBefore = await mockBeanstalk.totalStalk();
+
+      // BDV falls from 1e6 to 0.9e6 and a third party lowers the Deposit.
+      await mockBeanstalk.mockChangeBDVSelector(
+        this.newSiloToken.address,
+        mockBeanstalk.interface.getSighash("newMockBDVDecrease()")
+      );
+      this.result = await mockBeanstalk
+        .connect(user2)
+        .convert(
+          ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
+          [this.stem],
+          ["100"]
+        );
+    });
+
+    it("Keeps the stem and lowers the BDV", async function () {
+      await expect(this.result)
+        .to.emit(mockBeanstalk, "AddDeposit")
+        .withArgs(userAddress, this.newSiloToken.address, this.stem, "100", "900000");
+      const deposit = await mockBeanstalk.getDeposit(
+        userAddress,
+        this.newSiloToken.address,
+        this.stem
+      );
+      expect(deposit[0]).to.eq("100");
+      expect(deposit[1]).to.eq("900000");
+      expect(await mockBeanstalk.getTotalDepositedBdv(this.newSiloToken.address)).to.eq("900000");
+    });
+
+    it("Removes the base and Grown Stalk of the lost BDV", async function () {
+      // 100000 BDV lost: 1e6 base Stalk per BDV plus (stemTip - stem) Grown Stalk per BDV.
+      const lostBdv = ethers.BigNumber.from("100000");
+      const stalkPerBdv = ethers.BigNumber.from("1000000").add(this.stemTip.sub(this.stem));
+      const lostStalk = lostBdv.mul(stalkPerBdv);
+      expect(await mockBeanstalk.balanceOfStalk(userAddress)).to.eq(
+        this.userStalkBefore.sub(lostStalk)
+      );
+      expect(await mockBeanstalk.totalStalk()).to.eq(this.totalStalkBefore.sub(lostStalk));
+    });
+
+    it("Enroot after the BDV recovers restores the Stalk exactly", async function () {
+      await mockBeanstalk.mockChangeBDVSelector(
+        this.newSiloToken.address,
+        mockBeanstalk.interface.getSighash("newMockBDV()")
+      );
+      await mockBeanstalk.connect(user).enrootDeposit(this.newSiloToken.address, this.stem, "100");
+
+      const deposit = await mockBeanstalk.getDeposit(
+        userAddress,
+        this.newSiloToken.address,
+        this.stem
+      );
+      expect(deposit[0]).to.eq("100");
+      expect(deposit[1]).to.eq("1000000");
+      expect(await mockBeanstalk.balanceOfStalk(userAddress)).to.eq(this.userStalkBefore);
+      expect(await mockBeanstalk.totalStalk()).to.eq(this.totalStalkBefore);
+    });
+  });
+
   describe("anti lambda convert bdv increase", async function () {
     beforeEach(async function () {
       // ----------------------- SETUP ------------------------
@@ -527,54 +603,74 @@ describe("Convert", function () {
         this.newSiloToken.address,
         mockBeanstalk.interface.getSighash("newMockBDVIncrease()")
       );
-      currentBdv = await mockBeanstalk.newMockBDVIncrease();
-      let depositResult = await mockBeanstalk.getDeposit(
+      this.totalStalkBefore = await mockBeanstalk.totalStalk();
+    });
+
+    // The Anti λ → λ Convert may only lower a Deposit's BDV (BIP-49).
+    it("Reverts when a third party would raise the BDV", async function () {
+      await expect(
+        mockBeanstalk
+          .connect(user2)
+          .convert(
+            ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
+            [this.stem],
+            ["100"]
+          )
+      ).to.be.revertedWith("Convert: BDV not decreased.");
+    });
+
+    it("Reverts when the owner would raise the BDV", async function () {
+      await expect(
+        mockBeanstalk
+          .connect(user)
+          .convert(
+            ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
+            [this.stem],
+            ["100"]
+          )
+      ).to.be.revertedWith("Convert: BDV not decreased.");
+    });
+
+    it("Leaves the Deposit and totals unchanged", async function () {
+      await expect(
+        mockBeanstalk
+          .connect(user2)
+          .convert(
+            ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
+            [this.stem],
+            ["100"]
+          )
+      ).to.be.reverted;
+      const deposit = await mockBeanstalk.getDeposit(
         userAddress,
         this.newSiloToken.address,
         this.stem
       );
-      const depositBdv = depositResult[1];
-
-      // ----------------------- CONVERT ------------------------
-      this.result = await mockBeanstalk.connect(user2).convert(
-        // CALLDATA
-        // amount, token ,account
-        ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
-        // STEMS []
-        [this.stem],
-        // AMOUNTS []
-        ["100"]
-      );
-      this.newStem = 2181819;
+      expect(deposit[0]).to.eq("100");
+      expect(deposit[1]).to.eq("1000000");
+      expect(await mockBeanstalk.getTotalDepositedBdv(this.newSiloToken.address)).to.eq("1000000");
+      expect(await mockBeanstalk.totalStalk()).to.eq(this.totalStalkBefore);
     });
+  });
 
-    it("Correctly updates deposit stats", async function () {
-      let deposit = await mockBeanstalk.getDeposit(
-        userAddress,
-        this.newSiloToken.address,
-        this.newStem
-      );
-      expect(deposit[0]).to.eq("100"); // deposit[0] = amount of tokens
-      expect(deposit[1]).to.eq("1100000"); // deposit[1] = bdv
-    });
+  describe("anti lambda convert bdv unchanged", async function () {
+    it("Reverts when the BDV has not changed", async function () {
+      await this.newSiloToken.mint(userAddress, "10000000");
+      await this.newSiloToken.connect(user).approve(mockBeanstalk.address, "1000000000");
+      await mockBeanstalk.connect(user).deposit(this.newSiloToken.address, "100", EXTERNAL);
+      const stem = await mockBeanstalk.stemTipForToken(this.newSiloToken.address);
+      await mockBeanstalk.siloSunrise(0);
+      await mockBeanstalk.siloSunrise(0);
 
-    it("Correctly updates totals", async function () {
-      expect(await mockBeanstalk.getTotalDeposited(this.newSiloToken.address)).to.equal("100");
-      expect(await mockBeanstalk.getTotalDepositedBdv(this.newSiloToken.address)).to.eq("1100000");
-      // 100000 stalk added = 1 stalk/bdv for newSiloToken * 100000 bdv added from convert
-      expect(await mockBeanstalk.totalStalk()).to.equal(to6("5100100"));
-    });
-
-    it("Emits events", async function () {
-      await expect(this.result)
-        .to.emit(mockBeanstalk, "RemoveDeposits")
-        .withArgs(userAddress, this.newSiloToken.address, [this.stem], ["100"], "100", ["1000000"]);
-      await expect(this.result)
-        .to.emit(mockBeanstalk, "AddDeposit")
-        .withArgs(userAddress, this.newSiloToken.address, this.newStem, "100", "1100000"); // last param = updated bdv
-      await expect(this.result)
-        .to.emit(mockBeanstalk, "Convert")
-        .withArgs(userAddress, this.newSiloToken.address, this.newSiloToken.address, "100", "100");
+      await expect(
+        mockBeanstalk
+          .connect(user2)
+          .convert(
+            ConvertEncoder.convertAntiLambdaToLambda("100", this.newSiloToken.address, userAddress),
+            [stem],
+            ["100"]
+          )
+      ).to.be.revertedWith("Convert: BDV not decreased.");
     });
   });
 

@@ -79,11 +79,15 @@ contract Weather is Sun {
      * @notice from deltaB, podRate, change in soil demand, and liquidity to supply ratio,
      * calculate the caseId, and update the temperature and grownStalkPerBdvToLp.
      * @param deltaB Pre-calculated deltaB from {Oracle.stepOracle}.
+     * @param observedDeltaBs The deltaB of each Well from {Oracle.stepOracle}.
      * @dev A detailed explanation of the temperature and grownStalkPerBdvToLp
      * mechanism can be found in the Beanstalk whitepaper.
      * An explanation of state variables can be found in {AppStorage}.
      */
-    function calcCaseIdandUpdate(int256 deltaB) internal returns (uint256) {
+    function calcCaseIdandUpdate(
+        int256 deltaB,
+        LibFlood.WellDeltaB[] memory observedDeltaBs
+    ) internal returns (uint256) {
         uint256 beanSupply = BeanstalkERC20(s.sys.tokens.bean).totalSupply();
         // prevents infinite L2SR and podrate
         if (beanSupply == 0) {
@@ -93,7 +97,7 @@ contract Weather is Sun {
         // Calculate Case Id
         (uint256 caseId, bool oracleFailure) = LibEvaluate.evaluateBeanstalk(deltaB, beanSupply);
         updateTemperatureAndBeanToMaxLpGpPerBdvRatio(caseId, oracleFailure);
-        LibFlood.handleRain(caseId);
+        LibFlood.handleRain(caseId, observedDeltaBs);
         return caseId;
     }
 

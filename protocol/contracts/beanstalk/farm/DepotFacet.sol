@@ -20,14 +20,26 @@ import {ReentrancyGuard} from "contracts/beanstalk/ReentrancyGuard.sol";
 
 contract DepotFacet is Invariable, ReentrancyGuard {
     /**
+     * @dev The functions below do not lock entrance, as Pipeline can call back into Beanstalk. They
+     * do verify that Beanstalk is not entered. Otherwise a contract that is called by a locked
+     * Beanstalk function (e.g. the recipient of an ERC-1155 token) could call `etherPipe` and
+     * receive, through `refundEth`, the Ether that the sender of the transaction has left to use.
+     *
+     * The contracts that Pipeline calls can call back too. All Ether is reserved meanwhile, such that
+     * they cannot use it or have it refunded. They can use the Ether that they send. See {LibEth}.
+     */
+
+    /**
      * @notice Pipe a PipeCall through Pipeline.
      * @param p PipeCall to pipe through Pipeline
      * @return result PipeCall return value
      **/
     function pipe(
         PipeCall calldata p
-    ) external payable fundsSafu noSupplyIncrease returns (bytes memory result) {
+    ) external payable notEntered fundsSafu noSupplyIncrease returns (bytes memory result) {
+        uint256 reserved = LibEth.leave(0);
         result = C.pipeline().pipe(p);
+        LibEth.restore(reserved);
     }
 
     /**
@@ -38,8 +50,10 @@ contract DepotFacet is Invariable, ReentrancyGuard {
      **/
     function multiPipe(
         PipeCall[] calldata pipes
-    ) external payable fundsSafu noSupplyIncrease returns (bytes[] memory results) {
+    ) external payable notEntered fundsSafu noSupplyIncrease returns (bytes[] memory results) {
+        uint256 reserved = LibEth.leave(0);
         results = C.pipeline().multiPipe(pipes);
+        LibEth.restore(reserved);
     }
 
     /**
@@ -50,9 +64,13 @@ contract DepotFacet is Invariable, ReentrancyGuard {
     function advancedPipe(
         AdvancedPipeCall[] calldata pipes,
         uint256 value
-    ) external payable fundsSafu noSupplyIncrease returns (bytes[] memory results) {
+    ) external payable notEntered fundsSafu noSupplyIncrease returns (bytes[] memory results) {
+        uint256 outer = LibEth.enter();
+        uint256 reserved = LibEth.leave(value);
         results = C.pipeline().advancedPipe{value: value}(pipes);
+        LibEth.restore(reserved);
         LibEth.refundEth();
+        LibEth.restore(outer);
     }
 
     /**
@@ -64,13 +82,19 @@ contract DepotFacet is Invariable, ReentrancyGuard {
     function etherPipe(
         PipeCall calldata p,
         uint256 value
-    ) external payable fundsSafu noSupplyIncrease returns (bytes memory result) {
+    ) external payable notEntered fundsSafu noSupplyIncrease returns (bytes memory result) {
+        uint256 outer = LibEth.enter();
+        uint256 reserved = LibEth.leave(value);
         result = C.pipeline().pipe{value: value}(p);
+        LibEth.restore(reserved);
         LibEth.refundEth();
+        LibEth.restore(outer);
     }
 
     /**
      * @notice Return the return value of a PipeCall without executing it.
+     * @dev The target is called from Beanstalk, and not from Pipeline as in {pipe}. A target that depends on
+     * `msg.sender` can return something else.
      * @param p PipeCall to execute with a staticcall
      * @return result PipeCall return value
      **/

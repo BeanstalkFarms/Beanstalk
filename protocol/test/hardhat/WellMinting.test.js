@@ -151,6 +151,25 @@ describe("Well Minting", function () {
         value: 0
       });
       const block = await ethers.provider.getBlock("latest");
+      // Round 1 is missing.
+      await ethUsdChainlinkAggregator.setRound("1", "0", "0", "0", "0");
+      await ethUsdChainlinkAggregator.addRound(
+        to6("10000"),
+        block.timestamp,
+        block.timestamp,
+        "2"
+      );
+      expect(await mockBeanstalk.callStatic.captureWellE(this.well.address)).to.be.equal("0");
+    });
+
+    // The first round of a Chainlink proxy phase has no earlier round. It is not a failure.
+    it("First Chainlink Oracle Round within the lookback", async function () {
+      await advanceTime(3600);
+      await user.sendTransaction({
+        to: beanstalk.address,
+        value: 0
+      });
+      const block = await ethers.provider.getBlock("latest");
       await ethUsdChainlinkAggregator.setRound(
         "1",
         to6("10000"),
@@ -158,7 +177,9 @@ describe("Well Minting", function () {
         block.timestamp,
         "1"
       );
-      expect(await mockBeanstalk.callStatic.captureWellE(this.well.address)).to.be.equal("0");
+      expect(await mockBeanstalk.callStatic.captureWellE(this.well.address)).to.be.equal(
+        "2162277660167"
+      );
     });
   });
 });

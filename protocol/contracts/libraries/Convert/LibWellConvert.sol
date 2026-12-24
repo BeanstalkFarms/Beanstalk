@@ -184,10 +184,16 @@ library LibWellConvert {
         address well
     ) internal returns (uint256 lp, uint256 beansConverted) {
         AppStorage storage s = LibAppStorage.diamondStorage();
-        (uint256 maxBeans, ) = _beansToPeg(well);
+        (uint256 maxBeans, uint256 beanIndex) = _beansToPeg(well);
         require(maxBeans > 0, "Convert: P must be >= 1.");
         beansConverted = beans > maxBeans ? maxBeans : beans;
-        BeanstalkERC20(s.sys.tokens.bean).transfer(well, beansConverted);
-        lp = IWell(well).sync(address(this), minLP);
+
+        // Add exactly `beansConverted`. `sync` would also credit tokens that were sent to the Well
+        // beforehand, which would let new capital take the Grown Stalk of the converted Deposit and
+        // skip germination.
+        uint256[] memory tokenAmountsIn = new uint256[](IWell(well).tokens().length);
+        tokenAmountsIn[beanIndex] = beansConverted;
+        BeanstalkERC20(s.sys.tokens.bean).approve(well, beansConverted);
+        lp = IWell(well).addLiquidity(tokenAmountsIn, minLP, address(this), block.timestamp);
     }
 }

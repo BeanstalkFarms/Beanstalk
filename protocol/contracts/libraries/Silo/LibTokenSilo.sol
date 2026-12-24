@@ -371,7 +371,10 @@ library LibTokenSilo {
         if (amount < crateAmount) {
             // round up removal of BDV. (x - 1)/y + 1
             // https://stackoverflow.com/questions/17944
-            uint256 removedBDV = amount.mul(crateBDV).sub(1).div(crateAmount).add(1);
+            // A Deposit with 0 BDV has no BDV to round up (and `0 - 1` would revert).
+            uint256 removedBDV = crateBDV == 0
+                ? 0
+                : amount.mul(crateBDV).sub(1).div(crateAmount).add(1);
             uint256 updatedBDV = crateBDV.sub(removedBDV);
             uint256 updatedAmount = crateAmount.sub(amount);
 
@@ -399,6 +402,25 @@ library LibTokenSilo {
     }
 
     //////////////////////// GETTERS ////////////////////////
+
+    /**
+     * @dev {beanDenominatedValue} that returns 0 if the BDV cannot be calculated.
+     */
+    function tryBeanDenominatedValue(
+        address token,
+        uint256 amount
+    ) internal view returns (uint256 bdv) {
+        AppStorage storage s = LibAppStorage.diamondStorage();
+        (bool success, bytes memory data) = address(this).staticcall(
+            encodeBdvFunction(
+                token,
+                s.sys.silo.assetSettings[token].encodeType,
+                s.sys.silo.assetSettings[token].selector,
+                amount
+            )
+        );
+        if (success && data.length >= 32) bdv = abi.decode(data, (uint256));
+    }
 
     /**
      * @dev Calculate the BDV ("Bean Denominated Value") for `amount` of `token`.

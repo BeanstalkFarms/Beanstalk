@@ -228,6 +228,8 @@ describe("Well Convert", function () {
     describe("p <= 1", async function () {
       beforeEach(async function () {
         await setReserves(owner, this.well, [to6("1200000"), to18("1000")]);
+        // The mock Pump is updated with the reserves before each trade. Update it again.
+        await setReserves(owner, this.well, [to6("1200000"), to18("1000")]);
       });
 
       it("reverts if not whitelisted well", async function () {
@@ -300,7 +302,7 @@ describe("Well Convert", function () {
         await mockBeanstalk.siloSunrise("0");
         await beanstalk.connect(owner).convert(convertData, ["0"], [to18("2000")]);
 
-        deposit = await beanstalk.getDeposit(owner.address, BEAN, "-3520050");
+        deposit = await beanstalk.getDeposit(owner.address, BEAN, "-4000000");
         expect(deposit[0]).to.be.equal("134564064605");
       });
 

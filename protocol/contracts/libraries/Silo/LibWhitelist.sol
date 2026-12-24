@@ -198,14 +198,19 @@ library LibWhitelist {
         // beanstalk requires a min. stalkEarnedPerSeason of 1.
         if (stalkEarnedPerSeason == 0) stalkEarnedPerSeason = 1;
 
+        // stalkEarnedPerSeason is set to int32 before casting down.
+        int32 delta = int32(stalkEarnedPerSeason) -
+            int32(s.sys.silo.assetSettings[token].stalkEarnedPerSeason);
+        // Germination needs the rate of the previous Season. The gauge updates the rate every Season, so
+        // a change by the owner is the second one in that Season, and must not replace the first delta.
+        if (s.sys.silo.assetSettings[token].milestoneSeason == s.sys.season.current) {
+            delta += s.sys.silo.assetSettings[token].deltaStalkEarnedPerSeason;
+        }
+
         // update milestone stem and season.
         s.sys.silo.assetSettings[token].milestoneStem = LibTokenSilo.stemTipForToken(token);
         s.sys.silo.assetSettings[token].milestoneSeason = s.sys.season.current;
-
-        // stalkEarnedPerSeason is set to int32 before casting down.
-        s.sys.silo.assetSettings[token].deltaStalkEarnedPerSeason =
-            int32(stalkEarnedPerSeason) -
-            int32(s.sys.silo.assetSettings[token].stalkEarnedPerSeason);
+        s.sys.silo.assetSettings[token].deltaStalkEarnedPerSeason = delta;
         s.sys.silo.assetSettings[token].stalkEarnedPerSeason = stalkEarnedPerSeason;
 
         emit UpdatedStalkPerBdvPerSeason(token, stalkEarnedPerSeason, s.sys.season.current);

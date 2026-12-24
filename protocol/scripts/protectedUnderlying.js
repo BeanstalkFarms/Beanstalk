@@ -354,6 +354,7 @@ async function upgradeProtectedUnderlying({
     libraryNames: [
       "LibLockedUnderlying",
       "LibEvaluate",
+      "LibConvertCapacity",
       "LibPipelineConvert",
       "LibConvert",
       "LibSilo",
@@ -382,7 +383,8 @@ async function upgradeProtectedUnderlying({
       GaugeGettersFacet: ["LibLockedUnderlying"]
     },
     linkedLibraries: {
-      LibEvaluate: ["LibLockedUnderlying"]
+      LibEvaluate: ["LibLockedUnderlying"],
+      LibPipelineConvert: ["LibConvertCapacity"]
     },
     selectorsToRemove: [BEGIN_BARN_RAISE_MIGRATION_SELECTOR],
     initFacetName: "InitProtectedUnderlying",
