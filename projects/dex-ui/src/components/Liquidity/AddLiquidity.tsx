@@ -14,8 +14,10 @@ import { useTokenPrices } from "src/utils/price/useTokenPrices";
 import { queryKeys } from "src/utils/query/queryKeys";
 import { useChainScopedQuery } from "src/utils/query/useChainScopedQuery";
 import { useInvalidateQueries } from "src/utils/query/useInvalidateQueries";
+import { requireSigner } from "src/utils/sdk/requireSigner";
 import useSdk from "src/utils/sdk/useSdk";
 import { useWellReserves } from "src/wells/useWellReserves";
+import { getIsListedWell } from "src/wells/wellAllowlist";
 
 import { ensureAllowance, hasMinimumAllowance } from "./allowance";
 import QuoteDetails from "./QuoteDetails";
@@ -71,6 +73,12 @@ const AddLiquidityContent = ({
   const [useWETH, setUseWETH] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasEnoughBalance, setHasEnoughBalance] = useState(false);
+  const [confirmedWell, setConfirmedWell] = useState<string>();
+
+  // The user must confirm the address of an unlisted Well before any approval or deposit.
+  const isListed = useMemo(() => getIsListedWell(sdk, well.address), [sdk, well.address]);
+  const isConfirmed = confirmedWell === well.address;
+  const needsConfirmation = !isListed && !isConfirmed;
 
   const inputs = Object.values(amounts);
 
@@ -107,12 +115,12 @@ const AddLiquidityContent = ({
 
   const hasWETH = useMemo(() => {
     if (!well.tokens || !well.tokens.length) return false;
-    return Boolean(well.tokens.some((tk) => tk.symbol === WETH.symbol));
+    return Boolean(well.tokens.some((tk) => tk.equals(WETH)));
   }, [well.tokens, WETH]);
 
   const indexWETH = useMemo(() => {
     if (!hasWETH || !well.tokens || !well.tokens.length) return null;
-    const index = well.tokens.findIndex((tk) => tk.symbol === WETH.symbol);
+    const index = well.tokens.findIndex((tk) => tk.equals(WETH));
     return index >= 0 ? index : null;
   }, [hasWETH, well.tokens, WETH]);
 
@@ -135,7 +143,7 @@ const AddLiquidityContent = ({
           continue;
         }
         let balance;
-        if (token.symbol === "WETH" && !useWETH) {
+        if (token.equals(WETH) && !useWETH) {
           balance = await sdk.tokens.ETH.getBalance(address);
         } else {
           balance = await token.getBalance(address);
@@ -149,7 +157,7 @@ const AddLiquidityContent = ({
     };
 
     checkBalances();
-  }, [address, amounts, sdk.tokens.ETH, useWETH, well.tokens]);
+  }, [address, amounts, sdk.tokens.ETH, WETH, useWETH, well.tokens]);
 
   // check allowances
   const checkMinAllowanceForAllTokens = useCallback(async () => {
@@ -170,7 +178,7 @@ const AddLiquidityContent = ({
         Log.module("AddLiquidity").debug(
           `Token ${token.symbol} with amount ${amounts[index].toHuman()} has approval ${tokenHasMinAllowance}`
         );
-        if (token.symbol === "WETH" && !useWETH && hasWETH) {
+        if (token.equals(WETH) && !useWETH && hasWETH) {
           Log.module("AddLiquidity").debug(`Using Native ETH, no approval needed!`);
           _tokenAllowance.push(true);
         } else {
@@ -189,6 +197,7 @@ const AddLiquidityContent = ({
     sdk.addresses.DEPOT,
     chainId,
     hasWETH,
+    WETH,
     useWETH,
     well.tokens
   ]);
@@ -253,7 +262,7 @@ const AddLiquidityContent = ({
   });
 
   const addLiquidityButtonClickHandler = useCallback(async () => {
-    if (quote && address) {
+    if (quote && address && !needsConfirmation) {
       const toast = new TransactionToast({
         loading: "Adding liquidity...",
         error: "Adding liquidity failed",
@@ -261,6 +270,7 @@ const AddLiquidityContent = ({
       });
       try {
         setIsSubmitting(true);
+        await requireSigner(sdk, address);
         const quoteAmountLessSlippage = quote.quote.subSlippage(slippage);
         let addLiquidityTxn;
         if (useNativeETH) {
@@ -303,9 +313,10 @@ const AddLiquidityContent = ({
   }, [
     quote,
     address,
+    needsConfirmation,
     slippage,
     well,
-    sdk.wells,
+    sdk,
     inputs,
     useNativeETH,
     resetAmounts,
@@ -386,13 +397,24 @@ const AddLiquidityContent = ({
   }, [well.tokens, address, atLeastOneAmountNonZero, amounts, checkMinAllowanceForAllTokens]);
 
   const addLiquidityButtonEnabled = useMemo(
-    () => address && atLeastOneAmountNonZero && allTokensHaveMinAllowance && hasEnoughBalance,
-    [address, atLeastOneAmountNonZero, allTokensHaveMinAllowance, hasEnoughBalance]
+    () =>
+      address &&
+      !needsConfirmation &&
+      atLeastOneAmountNonZero &&
+      allTokensHaveMinAllowance &&
+      hasEnoughBalance,
+    [
+      address,
+      needsConfirmation,
+      atLeastOneAmountNonZero,
+      allTokensHaveMinAllowance,
+      hasEnoughBalance
+    ]
   );
 
   const approveTokenButtonClickHandler = useCallback(
     (tokenIndex: number) => async () => {
-      if (!address || !well.tokens || !amounts) return;
+      if (!address || !well.tokens || !amounts || needsConfirmation) return;
 
       const targetAddress = useNativeETH ? sdk.addresses.DEPOT.get(chainId) : well.address;
       await ensureAllowance(address, targetAddress, well.tokens[tokenIndex], amounts[tokenIndex]);
@@ -400,6 +422,7 @@ const AddLiquidityContent = ({
     },
     [
       address,
+      needsConfirmation,
       well.tokens,
       amounts,
       useNativeETH,
@@ -412,6 +435,7 @@ const AddLiquidityContent = ({
 
   const buttonLabel = useMemo(() => {
     if (!address) return "Connect Wallet";
+    if (needsConfirmation) return "Confirm the Well Address";
     if (!hasEnoughBalance) return "Insufficient Balance";
     if (!atLeastOneAmountNonZero) return "Enter Amount(s)";
     if (someWellReservesEmpty && areSomeInputsZero) return "Both Amounts Required";
@@ -420,6 +444,7 @@ const AddLiquidityContent = ({
     atLeastOneAmountNonZero,
     hasEnoughBalance,
     address,
+    needsConfirmation,
     someWellReservesEmpty,
     areSomeInputsZero
   ]);
@@ -477,6 +502,22 @@ const AddLiquidityContent = ({
               tokenReserves={wellReserves}
             />
           )}
+          {!isListed && (
+            <UnlistedWellNotice>
+              <div>
+                <b>This Well is not verified.</b> Anyone can create a Well, and its tokens can copy
+                the name of a real token. You can lose what you add to it.
+              </div>
+              <div>
+                Well address: <b>{well.address}</b>
+              </div>
+              <Checkbox
+                label={"I checked this address and want to add liquidity to it"}
+                checked={isConfirmed}
+                onClick={() => setConfirmedWell(isConfirmed ? undefined : well.address)}
+              />
+            </UnlistedWellNotice>
+          )}
           <MediumGapContainer>
             {well.tokens!.length > 0 &&
               hasEnoughBalance &&
@@ -490,7 +531,7 @@ const AddLiquidityContent = ({
                     <ButtonWrapper key={`approvebuttonwrapper${index}`} heightIndex={index + 1}>
                       <ApproveTokenButton
                         key={`approvebutton${index}`}
-                        disabled={amounts && amounts[index].lte(0)}
+                        disabled={needsConfirmation || (amounts && amounts[index].lte(0))}
                         loading={false}
                         label={`Approve ${token.symbol}`}
                         onClick={approveTokenButtonClickHandler(index)}
@@ -570,6 +611,16 @@ const ButtonWrapper = styled.div<{ heightIndex?: number }>`
     margin-bottom: 0;
     bottom: ${({ heightIndex }) => (heightIndex ? `calc(12px + (48px * ${heightIndex}))` : "12px")};
   }
+`;
+
+const UnlistedWellNotice = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 0.5px solid #9ca3af;
+  background: #f9f8f6;
+  overflow-wrap: anywhere;
 `;
 
 const ApproveTokenButton = styled(Button)`

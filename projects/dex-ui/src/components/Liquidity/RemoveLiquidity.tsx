@@ -16,6 +16,7 @@ import { displayTokenSymbol } from "src/utils/format";
 import { getPrice } from "src/utils/price/usePrice";
 import { queryKeys } from "src/utils/query/queryKeys";
 import { useInvalidateQueries } from "src/utils/query/useInvalidateQueries";
+import { requireSigner } from "src/utils/sdk/requireSigner";
 import useSdk from "src/utils/sdk/useSdk";
 import { useLiquidityQuote } from "src/wells/useLiquidityQuote";
 import { useWellReserves } from "src/wells/useWellReserves";
@@ -126,6 +127,7 @@ const RemoveLiquidityContent = ({
       });
       let removeLiquidityTxn;
       try {
+        await requireSigner(sdk, address);
         if (removeLiquidityMode === REMOVE_LIQUIDITY_MODE.OneToken) {
           if (!oneTokenQuote) {
             return;
@@ -186,6 +188,7 @@ const RemoveLiquidityContent = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    sdk,
     well,
     lpTokenAmount,
     oneTokenQuote,

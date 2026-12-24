@@ -14,6 +14,10 @@ import { UnWrapEthStep } from "./UnWrapStep";
 const DEFAULT_DEADLINE = 60 * 5; // in seconds
 const UNWRAP_AND_SEND_JUNCTION = addresses.UNWRAP_AND_SEND_JUNCTION.get(1);
 
+// Compare addresses, not symbols, because any token can use the symbol "ETH" or "WETH".
+// Only the native token has no address.
+const isETH = (token: Token) => !token.address;
+
 export type QuotePrepareResult = {
   doSwap: (overrides?: TxOverrides) => Promise<ContractTransaction>;
   doApproval?: (overrides?: TxOverrides) => Promise<ContractTransaction>;
@@ -24,6 +28,7 @@ export type QuoteResult = {
   amount: TokenValue;
   amountWithSlippage: TokenValue;
   gas: TokenValue;
+  recipient: string;
   doSwap: (overrides?: TxOverrides) => Promise<ContractTransaction>;
   doApproval?: (overrides?: TxOverrides) => Promise<ContractTransaction>;
 };
@@ -60,12 +65,12 @@ export class Quote {
     this.unwrapAndSendEthJunction = UnwrapAndSendEthJunction__factory.connect(addresses.UNWRAP_AND_SEND_JUNCTION.get(this.sdk.chainId), this.sdk.providerOrSigner);
 
     for (const { from, to, well } of this.route) {
-      if (from.symbol === "ETH" && to.symbol === "WETH") {
+      if (isETH(from) && this.isWETH(to)) {
         this.steps.push(new WrapEthStep(sdk, this.weth9, from, to));
         continue;
       }
 
-      if (from.symbol === "WETH" && to.symbol === "ETH") {
+      if (this.isWETH(from) && isETH(to)) {
         this.steps.push(new UnWrapEthStep(sdk, this.weth9, from, to));
         continue;
       }
@@ -139,6 +144,7 @@ export class Quote {
       amount: prevQuote,
       amountWithSlippage: prevQuoteWSlippage,
       gas,
+      recipient,
       doApproval,
       doSwap
     };
@@ -167,7 +173,7 @@ export class Quote {
       // so we can infer that `parameters[0]` are the overrides which include {value} returned
       // by step.swapSingle(). We combine with user provided overrides
       const paramCopy = [...parameters];
-      if (this.fromToken.symbol === "ETH") {
+      if (isETH(this.fromToken)) {
         paramCopy[0] = { ...overrides, ...(paramCopy[0] as Object) };
       } else {
         paramCopy.push(overrides);
@@ -201,10 +207,10 @@ export class Quote {
     // If we start with ETH, remove the first step to wrap it, that only works for a single-step flow. We will build a custom flow here
     // to handle wrapping ETH as part of a pipeline call.
     // Similarly if it ends in ETH, remove it.
-    if (this.fromToken.symbol === "ETH") {
+    if (isETH(this.fromToken)) {
       steps.shift();
     }
-    if (this.toToken.symbol === "ETH") {
+    if (isETH(this.toToken)) {
       steps.pop();
     }
 
@@ -215,7 +221,7 @@ export class Quote {
       let nextRecipient = steps[i + 1]?.well.contract.address ?? recipient;
 
       // If this is a swap that ends in ETH, we need to send the amount of the last swap (which should be WETH) to the Unwrap and Send ETH Junction
-      if (i === steps.length - 1 && this.toToken.symbol === "ETH") nextRecipient = UNWRAP_AND_SEND_JUNCTION;
+      if (i === steps.length - 1 && isETH(this.toToken)) nextRecipient = UNWRAP_AND_SEND_JUNCTION;
 
       const { contract, method, parameters } = step.swapMany(nextRecipient, step.quoteResultWithSlippage!);
 
@@ -238,7 +244,7 @@ export class Quote {
     let pipe: string;
 
     // Wrap ETH flow
-    if (this.fromToken.symbol === "ETH") {
+    if (isETH(this.fromToken)) {
       const wrapEth = {
         target: this.weth9.address,
         callData: this.weth9.interface.encodeFunctionData("deposit"),
@@ -267,10 +273,10 @@ export class Quote {
       };
     }
     // Unwrap ETH flow
-    else if (this.toToken.symbol === "ETH") {
+    else if (isETH(this.toToken)) {
       // Last step should be to swap to WETH
       const wethStep = steps[steps.length - 1];
-      if (wethStep.toToken.symbol !== "WETH")
+      if (!this.isWETH(wethStep.toToken))
         throw new Error("Last step of multi-swap should have been a swap to WETH if the overall swap is for ETH.");
 
       const transferToFirstWell = this.depot.interface.encodeFunctionData("transferToken", [
@@ -338,10 +344,10 @@ export class Quote {
 
     // If we start with ETH, remove the first step to wrap it, that only works for a single-step flow. We will build a custom flow here
     // to handle wrapping ETH as part of a pipeline call.
-    if (this.fromToken.symbol === "ETH") {
+    if (isETH(this.fromToken)) {
       steps.shift();
     }
-    if (this.toToken.symbol === "ETH") {
+    if (isETH(this.toToken)) {
       steps.pop();
     }
 
@@ -354,7 +360,7 @@ export class Quote {
       let nextRecipient = i === steps.length - 1 ? recipient : pipelineAddress;
 
       // If this is a swap that ends in ETH, we need to send the amount of the last swap (which should be WETH) to the Unwrap and Send ETH Junction
-      if (i === steps.length - 1 && this.toToken.symbol === "ETH") nextRecipient = UNWRAP_AND_SEND_JUNCTION;
+      if (i === steps.length - 1 && isETH(this.toToken)) nextRecipient = UNWRAP_AND_SEND_JUNCTION;
 
       const amountWithSlippage = step.quoteResultWithSlippage!;
       const maxAmountOut = amountWithSlippage;
@@ -386,7 +392,7 @@ export class Quote {
     let pipe: string;
 
     // Wrap ETH flow
-    if (this.fromToken.symbol === "ETH") {
+    if (isETH(this.fromToken)) {
       // startingAmount here is step[0], but after we did steps.shift(), so steps[0] is
       // really the WETH to whatever step. Therefore startingAmount is demoninated in WETH, but
       // that's okay since WETH and ETH have the same number of decimals, so we can use the same value
@@ -411,10 +417,10 @@ export class Quote {
       };
     }
     // Unwrap ETH flow
-    else if (this.toToken.symbol === "ETH") {
+    else if (isETH(this.toToken)) {
       // Last step should be to swap to WETH
       const wethStep = steps[steps.length - 1];
-      if (wethStep.toToken.symbol !== "WETH")
+      if (!this.isWETH(wethStep.toToken))
         throw new Error("Last step of multi-swap should have been a swap to WETH if the overall swap is for ETH.");
 
       const transferToPipeline = this.depot.interface.encodeFunctionData("transferToken", [
@@ -475,7 +481,7 @@ export class Quote {
 
   async getApproval(token: Token, amount: TokenValue, spender: string, account: string) {
     if (!account) return;
-    if (token.symbol === "ETH") return;
+    if (isETH(token)) return;
 
     const allowance = await token.getAllowance(account, spender);
 
@@ -486,6 +492,10 @@ export class Quote {
     };
 
     return doApproval;
+  }
+
+  private isWETH(token: Token) {
+    return token.address.toLowerCase() === this.weth9.address.toLowerCase();
   }
 
   log(...args: any[]) {

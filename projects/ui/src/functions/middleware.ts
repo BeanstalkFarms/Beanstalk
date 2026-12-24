@@ -24,9 +24,11 @@ export const rateLimit = (
     next();
   },
   onError: async (handler) => {
-    handler.response.statusCode = (
-      handler.error as createError.HttpError
-    ).statusCode;
+    // There is no response yet if the error came before the handler ran, or from it.
+    handler.response = {
+      ...handler.response,
+      statusCode: (handler.error as createError.HttpError).statusCode || 500,
+    };
   },
 });
 

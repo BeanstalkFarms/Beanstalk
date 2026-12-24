@@ -13,6 +13,7 @@ import { useAllTokensBalance } from "src/tokens/useAllTokenBalance";
 import { useTokens } from "src/tokens/useTokens";
 import { Log } from "src/utils/logger";
 import { getPrice } from "src/utils/price/usePrice";
+import { requireSigner } from "src/utils/sdk/requireSigner";
 import useSdk from "src/utils/sdk/useSdk";
 
 import { ArrowButton } from "./ArrowButton";
@@ -308,6 +309,8 @@ export const SwapRoot = () => {
       // sanity check
       if (recipient === NULL_ADDRESS) throw new Error("FATAL: recipient is the NULL_ADDRESS!");
       if (!quote) throw new Error("FATAL: quote is missing");
+      // Use the quote's own recipient. The account can change after the quote was made.
+      await requireSigner(sdk, quote.recipient);
 
       const gasEstimate = quote.gas;
       const tx = await quote.doSwap({ gasLimit: gasEstimate?.mul(1.2).toBigNumber() });

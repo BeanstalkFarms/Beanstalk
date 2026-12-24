@@ -362,15 +362,18 @@ const SingleTokenDepositDialogContent = ({
         >
           Transfer
         </Button>
-        <Button
-          variant="outlined-secondary"
-          color="secondary"
-          size="small"
-          startIcon={<Box component="img" src={minimizeWindowIcon} />}
-          onClick={() => setSlug('lambda')}
-        >
-          Update Deposit
-        </Button>
+        {/* Unripe Deposits are updated with Enroot, not a Convert */}
+        {!token.isUnripe && (
+          <Button
+            variant="outlined-secondary"
+            color="secondary"
+            size="small"
+            startIcon={<Box component="img" src={minimizeWindowIcon} />}
+            onClick={() => setSlug('lambda')}
+          >
+            Update Deposit
+          </Button>
+        )}
         {/**
          * Keeping this for now. This doesn't work b/c OpenSea hasn't
          * indexed the events

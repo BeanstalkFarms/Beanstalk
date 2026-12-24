@@ -216,7 +216,7 @@ const HarvestPropProvider: FC<{ quick?: boolean }> = ({ quick = false }) => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         if (!account) {
           throw new Error('Connect a wallet first.');

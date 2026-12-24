@@ -12,6 +12,7 @@ import { useParams } from 'react-router-dom';
 import GovernanceActions from '~/components/Governance/Actions';
 import ProposalContent from '~/components/Governance/Proposal';
 import { useProposalQuery } from '~/generated/graphql';
+import { getIsGovSpace } from '~/lib/Beanstalk/Governance';
 import { Proposal } from '~/util/Governance';
 import PageNotFound from '~/pages/error/404';
 
@@ -135,8 +136,11 @@ const ProposalPage: FC<{}> = () => {
     );
   }
 
+  /// The id comes from the URL, so it can be a proposal from someone else's Snapshot space
+  const isUnknownSpace = !(oldBip || ebip) && !getIsGovSpace(proposal?.space?.id);
+
   /// Finished loading but no proposal
-  if ((((oldBip || ebip) ? !loadingBipData : !loading) && proposal === null) || !id) {
+  if ((((oldBip || ebip) ? !loadingBipData : !loading) && proposal === null) || isUnknownSpace || !id) {
     return <PageNotFound />;
   }
 

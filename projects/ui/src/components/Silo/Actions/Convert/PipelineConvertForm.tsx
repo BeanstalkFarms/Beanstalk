@@ -40,9 +40,10 @@ import { ActionType, displayFullBN, transform } from '~/util';
 import { useAppSelector } from '~/state';
 import useQuoteAgnostic from '~/hooks/ledger/useQuoteAgnostic';
 import TokenOutput from '~/components/Common/Form/TokenOutput';
-import useStemTipForToken from '~/hooks/beanstalk/useStemTipForToken';
+import useAccount from '~/hooks/ledger/useAccount';
 import useSdk from '~/hooks/sdk';
 import { PipelineConvert } from '~/lib/Beanstalk/PipelineConvert/PipelineConvert';
+import { getMaxGrownStalkLoss } from '~/lib/Beanstalk/PipelineConvert/quote';
 import { BaseConvertFormProps } from './types';
 
 interface Props extends BaseConvertFormProps {
@@ -74,7 +75,7 @@ const PipelineConvertFormInner = ({
   // hooks + selectors
   const silo = useAppSelector((s) => s._beanstalk.silo);
   const farmerSilo = useAppSelector((s) => s._farmer.silo);
-  const targetStemTip = useStemTipForToken(targetWell.lpToken);
+  const account = useAccount();
 
   // Helpers
   const pipeConvert = usePipelineConvert();
@@ -130,7 +131,6 @@ const PipelineConvertFormInner = ({
         targetWell,
         pickedDeposits.crates,
         sourceWell.lpToken.fromHuman(debouncedAmountIn.toString()),
-        slippage / 100,
         slippage
       );
       return response;
@@ -143,43 +143,69 @@ const PipelineConvertFormInner = ({
 
   const handleQuoteResult = useCallback(async () => {
     // prettier-ignore
-    if (!data || data.amountOut.lte(0) || !data.results.length || isLoading || isFetching || !!queryError) {
+    if (!account || !data || data.amountOut.lte(0) || !data.results.length || isLoading || isFetching || !!queryError) {
       return null;
     }
 
     const farm = sdk.farm.create();
     const beanstalk = sdk.contracts.beanstalk;
-    const callDatas: string[] = [];
+    const addCall = (callData: string) =>
+      farm.add(() => ({ target: beanstalk.address, callData }));
+    // The BDV that the farmer has Deposited of the target token.
+    const addDepositedBdvCall = () =>
+      addCall(
+        beanstalk.interface.encodeFunctionData('balanceOfDepositedBdv', [
+          account,
+          targetToken.address,
+        ])
+      );
 
     try {
       console.debug('[pipelineConvertForm/handleQuoteResult] quoting...');
 
+      [sourceToken, targetToken].forEach((token) =>
+        addCall(
+          beanstalk.interface.encodeFunctionData('stemTipForToken', [
+            token.address,
+          ])
+        )
+      );
+      addDepositedBdvCall();
       data.results.forEach(({ deposit, advPipeCalls }) => {
-        const callData = beanstalk.interface.encodeFunctionData(
-          'pipelineConvert',
-          [
+        addCall(
+          beanstalk.interface.encodeFunctionData('pipelineConvert', [
             sourceToken.address,
             [deposit.stem],
             [deposit.amount.toBigNumber()],
             targetToken.address,
             advPipeCalls,
-          ]
+          ])
         );
-
-        callDatas.push(callData);
-        farm.add(() => ({
-          target: beanstalk.address,
-          callData,
-        }));
+        addDepositedBdvCall();
       });
 
       // we can input zero here b/c the amounts are already contained w/in the individual calls.
       const result = await farm.callStatic(ethers.constants.Zero, { slippage });
-      const decoded = PipelineConvert.decodeStaticResults(result);
+      const quotes = PipelineConvert.decodeStaticQuotes(result);
+
+      // Send the same converts, limited to the loss of Grown Stalk that was quoted.
+      const callDatas = data.results.map(({ deposit, advPipeCalls }, i) =>
+        beanstalk.interface.encodeFunctionData(
+          'pipelineConvertWithStalkSlippage',
+          [
+            sourceToken.address,
+            [deposit.stem],
+            [deposit.amount.toBigNumber()],
+            targetToken.address,
+            getMaxGrownStalkLoss(quotes[i], deposit.stem, slippage),
+            advPipeCalls,
+          ]
+        )
+      );
 
       setFieldValue('pipe.amountOut', new BigNumber(data.amountOut.toHuman()));
       setFieldValue('pipe.callData', callDatas);
-      return decoded;
+      return quotes;
     } catch (e) {
       console.error('[pipelineConvert/handleQuoteResult] FAILED: ', e);
       setFieldValue('pipe.callData', []);
@@ -188,7 +214,7 @@ const PipelineConvertFormInner = ({
       setFieldValue('tokens.0.quoting', false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sdk, data, slippage, isFetching, isLoading, queryError]);
+  }, [sdk, account, data, slippage, isFetching, isLoading, queryError]);
 
   const [convertQuote, quoting, refetchQuote] = useQuoteAgnostic(
     handleQuoteResult,
@@ -204,7 +230,6 @@ const PipelineConvertFormInner = ({
     if (
       debouncedAmountIn.eq(0) ||
       !convertQuote?.length ||
-      !targetStemTip?.gt(0) ||
       !pickedDeposits?.crates?.length
     ) {
       return;
@@ -212,13 +237,17 @@ const PipelineConvertFormInner = ({
 
     let totalDeltaBaseStalk = STALK.fromHuman('0');
     let totalDeltaGrownStalk = STALK.fromHuman('0');
+    let totalGerminatingStalk = STALK.fromHuman('0');
     let totalDeltaSeed = SEEDS.fromHuman('0');
 
     convertQuote.forEach((result, i) => {
       const deposit = pickedDeposits.crates[i];
       if (!deposit) return;
       const toBDV = sdk.tokens.BEAN.fromBlockchain(result.toBdv);
-      const deltaStem = targetStemTip.sub(result.toStem);
+      const germinatingBDV = sdk.tokens.BEAN.fromBlockchain(
+        result.germinatingBdv
+      );
+      const deltaStem = result.toStemTip.sub(result.toStem);
 
       const baseStalkAfter = targetToken.getStalk(toBDV);
       const grownStalkAfter = STALK.fromBlockchain(deltaStem.mul(result.toBdv));
@@ -228,8 +257,12 @@ const PipelineConvertFormInner = ({
 
       totalDeltaGrownStalk = totalDeltaGrownStalk.add(deltaGrownStalk);
       totalDeltaBaseStalk = totalDeltaBaseStalk.add(deltaBaseStalk);
+      totalGerminatingStalk = totalGerminatingStalk.add(
+        targetToken.getStalk(germinatingBDV)
+      );
 
-      const afterSeeds = targetToken.getSeeds(toBDV);
+      // Germinating Deposits have Seeds too.
+      const afterSeeds = targetToken.getSeeds(toBDV.add(germinatingBDV));
       const deltaSeed = afterSeeds.sub(deposit.seeds);
       totalDeltaSeed = totalDeltaSeed.add(deltaSeed);
     });
@@ -237,8 +270,12 @@ const PipelineConvertFormInner = ({
     const beforeFarmerStalk = farmerSilo.stalk.active;
     const beanstalkTotalStalk = silo.stalk.active;
 
-    const totalDeltaStalk = totalDeltaBaseStalk.add(totalDeltaGrownStalk);
-    const afterFarmerStalk = beforeFarmerStalk.plus(totalDeltaStalk.toHuman());
+    const totalDeltaActiveStalk = totalDeltaBaseStalk.add(totalDeltaGrownStalk);
+    const totalDeltaStalk = totalDeltaActiveStalk.add(totalGerminatingStalk);
+    // Germinating Stalk does not count towards ownership yet.
+    const afterFarmerStalk = beforeFarmerStalk.plus(
+      totalDeltaActiveStalk.toHuman()
+    );
 
     const currOwnershipRatio = beforeFarmerStalk.div(beanstalkTotalStalk);
     const newOwnershipRatio = afterFarmerStalk.div(beanstalkTotalStalk);
@@ -249,6 +286,7 @@ const PipelineConvertFormInner = ({
     return {
       deltaGrownStalk: transform(totalDeltaGrownStalk, 'bnjs', STALK),
       deltaBaseStalk: transform(totalDeltaBaseStalk, 'bnjs', STALK),
+      germinatingStalk: transform(totalGerminatingStalk, 'bnjs', STALK),
       deltaStalk: transform(totalDeltaStalk, 'bnjs', STALK),
       deltaSeed: transform(totalDeltaSeed, 'bnjs', SEEDS),
       deltaOwnership,
@@ -364,6 +402,16 @@ const PipelineConvertFormInner = ({
                       descriptionTooltip: 'The net change in Grown stalk',
                       delta: convertResults.deltaGrownStalk,
                     },
+                    ...(convertResults.germinatingStalk.gt(0)
+                      ? [
+                          {
+                            description: 'Germinating Stalk',
+                            descriptionTooltip:
+                              'Your LP Tokens are worth more BDV than when they were Deposited. The added BDV is placed in a second Deposit, which germinates like any new Deposit.',
+                            delta: convertResults.germinatingStalk,
+                          },
+                        ]
+                      : []),
                     {
                       description: 'Ownership of Beanstalk',
                       descriptionTooltip:

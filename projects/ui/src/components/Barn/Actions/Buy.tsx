@@ -198,7 +198,7 @@ const BuyForm: FC<
 
   const combinedTokenState = [...values.tokens, values.claimableBeans];
 
-  const { fert, humidity, actions } = useFertilizerSummary(
+  const { fert, maxFert, humidity, actions } = useFertilizerSummary(
     combinedTokenState,
     wstETHPrice
   );
@@ -278,6 +278,12 @@ const BuyForm: FC<
         />
         {false && <ClaimBeanDrawerToggle actionText="Buy Fert with" />}
         {/* Outputs */}
+        {maxFert.gt(0) && fert.eq(0) && (
+          <WarningAlert>
+            This amount buys less than 1 Fertilizer, because the price of Beans
+            in the BEAN:wstETH Well rose recently.
+          </WarningAlert>
+        )}
         {fert?.gt(0) ? (
           <>
             <Stack
@@ -330,8 +336,18 @@ const BuyForm: FC<
                     )}
                   </>
                 )}{' '}
-                * ${wstETHPrice.toHuman('short')} = {fert.toFixed(0)} Fertilizer
+                * ${wstETHPrice.toHuman('short')} = {maxFert.toFixed(0)}{' '}
+                Fertilizer
               </WarningAlert>
+              {fert.lt(maxFert) && (
+                <WarningAlert>
+                  You receive {fert.toFixed(0)} Fertilizer instead of{' '}
+                  {maxFert.toFixed(0)}, because the price of Beans in the
+                  BEAN:wstETH Well rose recently. Beanstalk uses the lowest
+                  price of about the last 12 Seasons. If the new price holds
+                  that long, you receive the full amount.
+                </WarningAlert>
+              )}
               <Box width="100%">
                 <AdditionalTxnsAccordion />
               </Box>
@@ -464,7 +480,7 @@ const BuyPropProvider: FC<{}> = () => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const wstETHPrice = await getWstETHPrice();
         const { USDC, BEAN, WSTETH } = sdk.tokens;
 
@@ -504,10 +520,14 @@ const BuyPropProvider: FC<{}> = () => {
         );
 
         const buyTxn = new BuyFertilizerFarmStep(sdk, account);
-        const estFert = buyTxn.getFertFromWstETH(totalWstETHOut, wstETHPrice);
+        const estFert = await BuyFertilizerFarmStep.getFertilizerOut(
+          sdk,
+          totalWstETHOut,
+          wstETHPrice
+        );
 
         txToast = new TransactionToast({
-          loading: `Buying ${estFert} Fertilizer...`,
+          loading: `Buying ${estFert.toHuman()} Fertilizer...`,
           success: 'Purchase successful.',
         });
 

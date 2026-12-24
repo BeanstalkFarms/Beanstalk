@@ -45,7 +45,7 @@ export const addresses = {
   // Contracts
   DEPOT: Address.make({
     [ChainId.ETH_MAINNET]: "0xDEb0f00071497a5cc9b4A6B96068277e57A82Ae2",
-    [ChainId.ARBITRUM_MAINNET]: "0xDEb0f0dEEc1A29ab97ABf65E537452D1B00A619c"
+    [ChainId.ARBITRUM_MAINNET]: "0xdeb0f082ed3b0efe9257aea9f2e6e974aa4120c3"
   }),
   PIPELINE: Address.make({
     [ChainId.ETH_MAINNET]: "0xb1bE0000C6B3C62749b5F0c92480146452D15423",

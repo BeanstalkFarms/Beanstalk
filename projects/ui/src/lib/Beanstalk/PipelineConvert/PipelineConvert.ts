@@ -15,6 +15,7 @@ import {
 import { ethers } from 'ethers';
 import { multicall } from '@wagmi/core';
 import { config } from '~/util/wagmi/config';
+import { toPipelineConvertQuotes, toSlippageBps } from './quote';
 import Utils from './utils';
 
 /**
@@ -44,27 +45,27 @@ export class PipelineConvert {
    * @param targetWell Well to add liquidity to
    * @param siloTokenBalance Silo token balance of the user
    * @param amountIn Amount of sourceWell.lpToken to remove
-   * @param slippage Slippage tolerance for swap
+   * @param slippage Slippage tolerance of each step: removing liquidity, the
+   * swap, and adding liquidity. A percentage: 0.1 is 0.1%.
    */
   async fetchEq2Eq(
     sourceWell: BasinWell,
     targetWell: BasinWell,
     deposits: Deposit<TokenValue>[],
     amountIn: TokenValue,
-    swapSlippage: number,
-    addLiquiditySlippage: number
+    slippage: number
   ) {
     validateWhitelistedWell(PipelineConvert.sdk, sourceWell);
     validateWhitelistedWell(PipelineConvert.sdk, targetWell);
     validateDeposits(deposits);
     validateAmountIn(amountIn);
-    validateSlippage(swapSlippage);
+    validateSlippage(slippage);
 
     console.debug('[PipelineConvert] estimateRemoveEqual2AddEqual', {
       sourceWell: sourceWell,
       targetWell: targetWell,
       amountIn: amountIn.toHuman(),
-      swapSlippage,
+      slippage,
     });
 
     const sourceLP = sourceWell.lpToken;
@@ -101,22 +102,20 @@ export class PipelineConvert {
         buyToken,
         sellToken,
         nonBeanAmount,
-        swapSlippage
+        slippage
       );
     });
 
     const swapQuotes = await PipelineConvert.sdk.zeroX.quote(params);
 
     // Add Liquidity
-    const denominator = removeLPResult.summedAmounts[sourceIndexes.nonBean];
     const depositAmountsIn = removeLPResult.amountsOut.map(
       (tokenAmountsOut, i) => {
-        const beanAmountOut = removeLPResult.amountsOut[i][sourceIndexes.bean];
-        const nonBeanAmountOut = tokenAmountsOut[sourceIndexes.nonBean];
-        const ratio = nonBeanAmountOut.div(denominator);
+        const beanAmountOut = tokenAmountsOut[sourceIndexes.bean];
+        // Each deposit has its own swap, and its own quote.
         const buyAmount = buyToken.fromBlockchain(swapQuotes[i].buyAmount);
 
-        const addLiquidityAmountsIn = [beanAmountOut, buyAmount.mul(ratio)];
+        const addLiquidityAmountsIn = [beanAmountOut, buyAmount];
 
         if (targetIndexes.bean === 1) {
           addLiquidityAmountsIn.reverse();
@@ -137,7 +136,9 @@ export class PipelineConvert {
         source: {
           well: sourceWell,
           amountIn: deposit.amount,
-          minAmountsOut: removeLPResult.amountsOut[i],
+          minAmountsOut: removeLPResult.amountsOut[i].map((amount) =>
+            amount.subSlippage(slippage)
+          ),
         },
         swap: {
           buyToken: buyToken,
@@ -146,7 +147,7 @@ export class PipelineConvert {
         },
         target: {
           well: targetWell,
-          amountOut: amountOut.subSlippage(addLiquiditySlippage),
+          amountOut: amountOut.subSlippage(slippage),
         },
       });
 
@@ -179,7 +180,7 @@ export class PipelineConvert {
       sellAmount: sellAmount.blockchainString,
       taker: PipelineConvert.sdk.contracts.pipeline.address,
       sellEntireBalance: true,
-      slippageBps: Number(slippage * 100),
+      slippageBps: toSlippageBps(slippage),
     };
   }
 
@@ -223,19 +224,36 @@ export class PipelineConvert {
     };
   }
 
+  /**
+   * Fetches how much LP each of `amountsIn` gives, if they are added to `well`
+   * one after the other.
+   *
+   * Wells have no fee: adding in steps gives as much LP as adding the total at
+   * once. Each step is therefore the difference between two totals.
+   */
   private static async fetchEq2EqAddLiquidityOut(
     well: BasinWell,
     amountsIn: TokenValue[][]
   ) {
+    const totalsIn = amountsIn.reduce<TokenValue[][]>((totals, amounts) => {
+      const previous = totals[totals.length - 1];
+      totals.push(
+        previous ? amounts.map((a, i) => a.add(previous[i])) : amounts
+      );
+      return totals;
+    }, []);
+
     const results = await Promise.all(
       Utils.constructMulticall
-        .addLiquidity(well, amountsIn)
+        .addLiquidity(well, totalsIn)
         .map((contracts) =>
           multicall(config, { contracts, allowFailure: false })
         )
     );
     const rawResults = results.flat() as bigint[];
-    const amountsOut = rawResults.map((r) => well.lpToken.fromBlockchain(r));
+    const amountsOut = rawResults.map((total, i) =>
+      well.lpToken.fromBlockchain(i === 0 ? total : total - rawResults[i - 1])
+    );
 
     const summedAmounts = amountsOut.reduce<TokenValue>(
       (prev, curr) => prev.add(curr),
@@ -473,6 +491,29 @@ export class PipelineConvert {
       };
     },
   };
+
+  /**
+   * Decodes the static call of the Pipeline Convert form: the stem tips of the
+   * source and target tokens, the Deposited BDV of the target token, and then
+   * each convert followed by the Deposited BDV after it.
+   */
+  static decodeStaticQuotes(results: string[]) {
+    const { interface: iface } = PipelineConvert.sdk.contracts.beanstalk;
+
+    const [fromStemTip, toStemTip] = results
+      .slice(0, 2)
+      .map((r) => iface.decodeFunctionResult('stemTipForToken', r)[0]);
+    const rest = results.slice(2);
+
+    return toPipelineConvertQuotes(
+      PipelineConvert.decodeStaticResults(rest.filter((_, i) => i % 2 === 1)),
+      rest
+        .filter((_, i) => i % 2 === 0)
+        .map((r) => iface.decodeFunctionResult('balanceOfDepositedBdv', r)[0]),
+      fromStemTip,
+      toStemTip
+    );
+  }
 
   static decodeStaticResults(results: string[]) {
     try {

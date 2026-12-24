@@ -497,7 +497,7 @@ const SowFormContainer: FC<{}> = () => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const { BEAN: bean, PODS } = sdk.tokens;
 
         const formData = values.tokens[0];

@@ -189,7 +189,7 @@ const RinsePropProvider: FC<{ quick?: boolean }> = ({ quick }) => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const account = await sdk.getAccount();
         if (!account) throw new Error('Connect a wallet first.');
         if (!farmerBarn.fertilizedSprouts) {

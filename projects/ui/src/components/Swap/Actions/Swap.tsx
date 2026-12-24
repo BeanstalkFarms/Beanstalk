@@ -727,7 +727,7 @@ const Swap: FC<{}> = () => {
       });
 
       try {
-        middleware.before();
+        await middleware.before();
         const { operation, tokenIn, tokenOut } = getBeanSwapOperation(
           values,
           account

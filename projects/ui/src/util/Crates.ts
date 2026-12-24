@@ -27,13 +27,16 @@ export const selectCratesForEnroot = (
   Object.keys(unripeTokens).reduce<{
     [addr: string]: { crates: LegacyDepositCrate[]; encoded: string };
   }>((prev, addr) => {
-    const crates = siloBalances[addr]?.deposited.crates.filter((crate) =>
-      /// only select crates where BDV would stay the same or increase
-      /// solves bug where fluctuations in unripe bdv cause enroots
-      /// to fail in certain conditions.
-      new BigNumber(
-        getBDV(unripeTokens[addr]).times(crate.amount).toFixed(6, 1)
-      ).gt(crate.bdv)
+    const crates = siloBalances[addr]?.deposited.crates.filter(
+      (crate) =>
+        /// Beanstalk reverts an Enroot of a germinating Deposit.
+        !crate.isGerminating &&
+        /// only select crates where BDV would stay the same or increase
+        /// solves bug where fluctuations in unripe bdv cause enroots
+        /// to fail in certain conditions.
+        new BigNumber(
+          getBDV(unripeTokens[addr]).times(crate.amount).toFixed(6, 1)
+        ).gt(crate.bdv)
     );
 
     if (crates && crates.length > 0) {
@@ -75,6 +78,8 @@ export const selectCratesForEnrootNew = (
   }>((prev, token) => {
     const crates = siloBalances[token.address]?.deposited.crates.filter(
       (crate) =>
+        /// Beanstalk reverts an Enroot of a germinating Deposit.
+        !crate.isGerminating &&
         /// only select crates where BDV would stay the same or increase
         /// solves bug where fluctuations in unripe bdv cause enroots
         /// to fail in certain conditions.

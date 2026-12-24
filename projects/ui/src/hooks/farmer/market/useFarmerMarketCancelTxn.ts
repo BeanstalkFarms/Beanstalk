@@ -43,7 +43,7 @@ export default function useFarmerMarketCancelTxn() {
 
         try {
           setLoading(true);
-          middleware.before();
+          await middleware.before();
 
           const txn = await beanstalk.cancelPodListing('0', listingId);
           txToast.confirming(txn);
@@ -73,7 +73,7 @@ export default function useFarmerMarketCancelTxn() {
           if (!account) throw new Error('Connect a wallet first.');
 
           setLoading(true);
-          middleware.before();
+          await middleware.before();
           before?.();
 
           const params = [

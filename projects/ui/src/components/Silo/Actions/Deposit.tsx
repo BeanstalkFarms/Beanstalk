@@ -468,7 +468,7 @@ const DepositPropProvider: FC<{
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         if (!account) {
           throw new Error('Wallet connection required');
         }

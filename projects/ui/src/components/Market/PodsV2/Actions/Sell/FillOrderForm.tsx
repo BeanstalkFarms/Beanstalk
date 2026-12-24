@@ -175,7 +175,7 @@ const FillOrderForm: FC<{ podOrder: PodOrder }> = ({ podOrder }) => {
     ) => {
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const { index, start, amount } = values.plot;
         if (!index) throw new Error('No plot selected');
         const numPods = allPlots[index];

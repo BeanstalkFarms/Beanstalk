@@ -25,7 +25,7 @@ export class AddLiquidityETH {
     let tokenTransfers: any[] = [];
 
     for (let i = 0; i < well.tokens!.length; i++) {
-      if (well.tokens![i].symbol !== "WETH") {
+      if (well.tokens![i].address.toLowerCase() !== this.weth9.address.toLowerCase()) {
         // SEND NON-WETH TOKEN(S) TO WELL
         const tokenTransfer = this.depot.interface.encodeFunctionData("transferToken", [
           well.tokens![i].address,

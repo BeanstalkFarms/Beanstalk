@@ -179,7 +179,7 @@ const Transfer: FC<{}> = () => {
       const beanstalk = sdk.contracts.beanstalk;
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         if (!account) throw new Error('Connect a wallet first.');
         const {

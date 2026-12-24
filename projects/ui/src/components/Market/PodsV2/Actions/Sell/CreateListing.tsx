@@ -244,7 +244,7 @@ const CreateListingV2: FC<{}> = () => {
       const Bean = getChainToken(BEAN);
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
         const {
           plot: { index, start, end, amount },
           pricePerPod,

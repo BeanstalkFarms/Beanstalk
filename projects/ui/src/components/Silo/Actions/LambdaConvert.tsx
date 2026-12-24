@@ -105,6 +105,10 @@ const LambdaConvert = ({
     if (!selected.size) {
       throw new Error('No deposits selected');
     }
+    if (token.isUnripe) {
+      // A Convert moves the Deposit's stem and forfeits its Revitalized Stalk.
+      throw new Error('Unripe Deposits are updated with Enroot');
+    }
 
     const txToast = new TransactionToast({
       success: `Successfully updated ${selected.size} ${token.symbol} deposit${selected.size === 1 ? '' : 's'}`,

@@ -17,6 +17,8 @@ type CSPData = {
   'script-src': string[];
   'img-src': string[];
   'frame-src': string[];
+  'base-uri': string[];
+  'form-action': string[];
 };
 
 type AppVersion = {
@@ -116,6 +118,8 @@ const CSP = buildCSP({
     'https://verify.walletconnect.com/',
     'https://verify.walletconnect.org',
   ], // for walletconnect
+  'base-uri': ["'self'"],
+  'form-action': ["'self'"],
 });
 
 export default defineConfig(({ command }) => {

@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Formik, FormikHelpers } from 'formik';
 import BigNumber from 'bignumber.js';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Token,
   ERC20Token,
@@ -24,7 +25,7 @@ import { QuoteHandlerWithParams } from '~/hooks/ledger/useQuoteWithParams';
 import useAccount from '~/hooks/ledger/useAccount';
 import FormTxnProvider from '~/components/Common/Form/FormTxnProvider';
 import useFormTxnContext from '~/hooks/sdk/useFormTxnContext';
-import { FormTxn, ConvertFarmStep } from '~/lib/Txn';
+import { FormTxn, ConvertFarmStep, PlantAndDoX } from '~/lib/Txn';
 import { useWhitelistedTokens } from '~/hooks/beanstalk/useTokens';
 import { useFetchFarmerSilo } from '~/state/farmer/silo/updater';
 import { DefaultConvertForm } from './DefaultConvertForm';
@@ -37,6 +38,11 @@ import {
   ConvertQuoteHandlerParams,
 } from './types';
 import { PipelineConvertForm } from './PipelineConvertForm';
+import {
+  checkUnripeWellMax,
+  describeUnripeWellConvertError,
+} from './unripeWellConvert';
+import { checkMovedWellLoss, useMovedWellLoss } from './movedWellLoss';
 
 interface Props extends BaseConvertFormProps {
   farmerBalances: TokenSiloBalance | undefined;
@@ -45,6 +51,11 @@ interface Props extends BaseConvertFormProps {
 // ---------- Regular Convert via Beanstalk.convert() ----------
 const DefaultConvertFormWrapper = (props: Props) => {
   const { sdk, plantAndDoX, farmerBalances, currentSeason } = props;
+  const movedWellLoss = useMovedWellLoss(
+    sdk,
+    props.fromToken,
+    props.values.tokenOut || props.fromToken
+  );
 
   const [conversion, setConversion] = useState<ConvertDetails>({
     actions: [],
@@ -95,6 +106,7 @@ const DefaultConvertFormWrapper = (props: Props) => {
     <DefaultConvertForm
       handleQuote={handleQuote}
       conversion={conversion}
+      movedWellLoss={movedWellLoss}
       {...props}
     />
   );
@@ -261,7 +273,7 @@ function usePipelineConvertSubmitHandler({
       });
 
       try {
-        middleware.before();
+        await middleware.before();
 
         // form Data
         const tokenIn = values.tokens[0].token;
@@ -347,6 +359,7 @@ function useDefaultConvertSubmitHandler({
   fromToken: ERC20Token;
 }) {
   const { txnBundler, plantAndDoX, refetch } = formTxnContext;
+  const queryClient = useQueryClient();
   const account = useAccount();
   const [refetchFarmerSilo] = useFetchFarmerSilo();
   const [refetchPools] = useFetchPools();
@@ -359,7 +372,7 @@ function useDefaultConvertSubmitHandler({
       const farmerBalances = farmerSilo.balancesSdk.get(fromToken);
       let txToast;
       try {
-        middleware.before();
+        await middleware.before();
 
         /// FormData
         const slippage = values?.settings?.slippage;
@@ -373,6 +386,21 @@ function useDefaultConvertSubmitHandler({
         if (!tokenOut) throw new Error('Conversion pathway not set');
         if (!farmerBalances) throw new Error('No balances found');
 
+        const amountIn = tokenIn.amount(_amountIn?.toString() || '0'); // amount of from token
+
+        /// Between Unripe Beans and Unripe LP the most that can be Converted
+        /// changes with every trade in the BEANwstETH Well, and is 0 while
+        /// the Well's price is too far from its recent average. Read it again
+        /// now, and stop here with the reason if it no longer covers the amount.
+        await checkUnripeWellMax(sdk, tokenIn, tokenOut, amountIn, (fresh) => {
+          formActions.setFieldValue('zeroMaxReason', fresh.zeroMaxReason);
+          formActions.setFieldValue(
+            'maxAmountIn',
+            tokenValueToBN(fresh.maxAmountIn)
+          );
+        });
+        await checkMovedWellLoss(sdk, queryClient, tokenIn, tokenOut);
+
         txToast = new TransactionToast({
           loading: 'Converting...',
           success: 'Convert successful.',
@@ -382,7 +410,6 @@ function useDefaultConvertSubmitHandler({
 
         const { plantAction } = plantAndDoX;
 
-        const amountIn = tokenIn.amount(_amountIn?.toString() || '0'); // amount of from token
         const isPlanting =
           plantAndDoX && values.farmActions.primary?.includes(FormTxn.PLANT);
 
@@ -416,10 +443,11 @@ function useDefaultConvertSubmitHandler({
           // Create Advanced Farm operation for alt-route Converts
           const farm = sdk.farm.createAdvancedFarm('Alternative Convert');
 
-          // Get Earned Beans data
-          const stemTips = await sdk.silo.getStemTip(tokenIn);
+          // Get Earned Beans data. The Planted Deposit is at the Stem
+          // `plant()` returns, which is not the Stem Tip.
+          const plantStem = await PlantAndDoX.fetchPlantStem(sdk, account);
           const earnedBeans = await sdk.silo.getEarnedBeans(account);
-          const earnedStem = stemTips.toString();
+          const earnedStem = plantStem.toString();
           const earnedAmount = earnedBeans.toBlockchain();
 
           // Plant
@@ -564,7 +592,7 @@ function useDefaultConvertSubmitHandler({
         txToast.success(receipt);
 
         /// Reset the max Amount In
-        const _maxAmountIn = await ConvertFarmStep.getMaxConvert(
+        const max = await ConvertFarmStep.getMaxConvertWithReason(
           sdk,
           tokenIn,
           tokenOut
@@ -573,16 +601,29 @@ function useDefaultConvertSubmitHandler({
         formActions.resetForm({
           values: {
             ...initialValues,
-            maxAmountIn: tokenValueToBN(_maxAmountIn),
+            maxAmountIn: tokenValueToBN(max.maxAmountIn),
+            zeroMaxReason: max.zeroMaxReason,
           },
         });
       } catch (err) {
         console.error(err);
+        /// Say what to do about the reverts that only a Convert between
+        /// Unripe Beans and Unripe LP can meet, and about the BEANwstETH
+        /// Well's slippage error when such a Convert meets it.
+        const error = describeUnripeWellConvertError(
+          err,
+          !!values.tokenOut &&
+            ConvertFarmStep.isUnripeWellConvert(
+              sdk,
+              values.tokens[0].token,
+              values.tokenOut
+            )
+        );
         if (txToast) {
-          txToast.error(err);
+          txToast.error(error);
         } else {
           const errorToast = new TransactionToast({});
-          errorToast.error(err);
+          errorToast.error(error);
         }
         formActions.setSubmitting(false);
       }
