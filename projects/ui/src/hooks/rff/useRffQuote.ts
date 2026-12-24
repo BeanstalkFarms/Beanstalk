@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { RffQuote, RffQuoteInput } from '~/lib/Rff/client';
+import type { Address } from 'viem';
+import {
+  RffApiError,
+  type RffQuote,
+  type RffQuoteInput,
+} from '~/lib/Rff/client';
 import { minimumAmountOut, RFF_SLIPPAGE_BPS } from '~/lib/Rff/request';
+import { readReserveQuote } from '~/lib/Rff/reserveQuote';
 import { rffApi } from '~/lib/Rff/runtime';
 
 type Result = {
@@ -18,19 +24,20 @@ export function isQuoteFresh(quote?: RffQuote): quote is RffQuote {
 
 export default function useRffQuote(
   { tokenIn, tokenOut, amountIn }: RffQuoteInput,
-  enabled: boolean,
+  safeAddress: Address | undefined,
   getToken: (signal?: AbortSignal) => Promise<string>
 ) {
   const [result, setResult] = useState<Result>();
   const [revision, setRevision] = useState(0);
   // A result belongs only to the exact trade for which it was fetched.
   const input = useMemo(
-    () => (enabled && amountIn > 0n ? { tokenIn, tokenOut, amountIn } : null),
-    [enabled, tokenIn, tokenOut, amountIn]
+    () =>
+      safeAddress && amountIn > 0n ? { tokenIn, tokenOut, amountIn } : null,
+    [safeAddress, tokenIn, tokenOut, amountIn]
   );
 
   useEffect(() => {
-    if (!input) return undefined;
+    if (!input || !safeAddress) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
@@ -45,7 +52,23 @@ export default function useRffQuote(
           controller.abort();
           fail(new Error('The RFF quote timed out. Please try again.'));
         }, 20_000);
-        const quote = await rffApi.getQuote(input, token, signal);
+        const quote = await rffApi
+          .getQuote(input, token, signal)
+          .catch(async (error) => {
+            // Only recover from an upstream chain read limit after verification.
+            // Keep service rejections, including HTTP 429, authoritative.
+            if (
+              signal.aborted ||
+              !(error instanceof RffApiError) ||
+              error.status !== 400 ||
+              !/\beth_(call|blockNumber)\b/.test(error.message) ||
+              !/rate limit exceeded|request exceeds defined limit/i.test(
+                error.message
+              )
+            )
+              throw error;
+            return readReserveQuote(input, safeAddress);
+          });
         if (signal.aborted) return;
         clearTimeout(timer);
         if (!isQuoteFresh(quote)) {
@@ -74,7 +97,7 @@ export default function useRffQuote(
       clearTimeout(timer);
       controller.abort();
     };
-  }, [input, getToken, revision]);
+  }, [input, safeAddress, getToken, revision]);
 
   const current = input && result?.input === input ? result : undefined;
   return {

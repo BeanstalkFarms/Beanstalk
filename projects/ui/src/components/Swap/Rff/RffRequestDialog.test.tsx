@@ -39,6 +39,11 @@ const sdk = {
   },
 };
 const events: string[] = [];
+const reserveRead = vi.fn();
+vi.mock('~/util/wagmi/config', () => ({ config: {} }));
+vi.mock('@wagmi/core', () => ({
+  multicall: (...args: unknown[]) => reserveRead(...args),
+}));
 let failVerification = false;
 // Snapshot of the combined Well and RFF reserves at Arbitrum block 532575165.
 const bean = 15_818_065_987_267n;
@@ -197,6 +202,7 @@ vi.mock('~/util', () => ({
 beforeEach(() => {
   events.length = 0;
   getQuote.mockClear();
+  reserveRead.mockReset();
   signer._signTypedData.mockClear();
   failVerification = false;
   createRequest.mockClear();
@@ -368,4 +374,94 @@ it('preserves actionable verification errors and does not submit', async () => {
   );
   expect(createRequest).not.toHaveBeenCalled();
   expect(submitButton().disabled).toBe(false);
+});
+
+const rpcLimit = () =>
+  new RffApiError(
+    'Request exceeds defined limit. Request body: {"method":"eth_call"} Details: Rate limit exceeded.',
+    400
+  );
+
+it('uses one Arbitrum read when the provider throttles and signs the same 99% minimum', async () => {
+  getQuote.mockRejectedValueOnce(rpcLimit());
+  reserveRead.mockResolvedValueOnce([
+    [WSTETH_ADDRESS, BEAN_ADDRESS],
+    [wsteth - 200n, bean - 100n],
+    100n,
+    200n,
+  ]);
+  openDialog('136106.922811');
+  await screen.findByText('10.749683 wstETH');
+  expect(reserveRead).toHaveBeenCalledTimes(1);
+  const { chainId, contracts, allowFailure, batchSize } =
+    reserveRead.mock.calls[0][1];
+  expect([chainId, allowFailure, batchSize]).toEqual([42161, false, 0]);
+  expect(
+    contracts.map((x: { functionName: string }) => x.functionName)
+  ).toEqual(['tokens', 'getReserves', 'balanceOf', 'balanceOf']);
+  expect(contracts[0].address.toLowerCase()).toBe(
+    '0xbea00bbe8b5da39a3f57824a1a13ec2a8848d74f'
+  );
+  expect(contracts[1].address).toBe(contracts[0].address);
+  expect(contracts[2].address).toBe(BEAN_ADDRESS);
+  expect(contracts[3].address).toBe(WSTETH_ADDRESS);
+  expect(contracts[2].args).toEqual([
+    '0x1111111111111111111111111111111111111111',
+  ]);
+  expect(contracts[3].args).toEqual(contracts[2].args);
+  fireEvent.click(submitButton());
+  await screen.findByText('Request submitted');
+  expect(createRequest).toHaveBeenCalledWith(
+    expect.objectContaining({
+      minAmountOutAtRequestedIn: 10_749_683_470_130_706_471n,
+    }),
+    '0x5678',
+    'token-3'
+  );
+});
+
+it('quotes wstETH to BEAN through the same reserve calculation', async () => {
+  getQuote.mockRejectedValueOnce(rpcLimit());
+  reserveRead.mockResolvedValueOnce([
+    [BEAN_ADDRESS, WSTETH_ADDRESS],
+    [bean, wsteth],
+    0n,
+    0n,
+  ]);
+  openDialog();
+  fireEvent.click(screen.getByText('Select wstETH'));
+  await screen.findByText('12,293.992223 BEAN');
+  expect(submitButton().disabled).toBe(false);
+});
+
+it('rejects unexpected Well tokens and stays disabled when the reserve read fails', async () => {
+  getQuote.mockRejectedValueOnce(rpcLimit()).mockRejectedValueOnce(rpcLimit());
+  reserveRead
+    .mockResolvedValueOnce([
+      [BEAN_ADDRESS, BEAN_ADDRESS],
+      [bean, wsteth],
+      0n,
+      0n,
+    ])
+    .mockRejectedValueOnce(new Error('RPC detail'));
+  openDialog();
+  await screen.findByText(/Unexpected BEAN/);
+  expect(submitButton().disabled).toBe(true);
+  fireEvent.click(screen.getByText('Refresh quote'));
+  await screen.findByText(/Unable to read the RFF reserves/);
+  expect(submitButton().disabled).toBe(true);
+  expect(screen.queryByText(/RPC detail/)).toBeNull();
+  expect(signer._signTypedData).not.toHaveBeenCalled();
+});
+
+it.each<[string, number]>([
+  ['Verification failed', 400],
+  ['Rate limit exceeded', 429],
+  ['Rate limit exceeded', 400],
+])('respects a service rejection (%s, %i)', async (message, status) => {
+  getQuote.mockRejectedValueOnce(new RffApiError(message, status));
+  openDialog();
+  await screen.findByText(message);
+  expect(reserveRead).not.toHaveBeenCalled();
+  expect(submitButton().disabled).toBe(true);
 });
