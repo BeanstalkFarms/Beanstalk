@@ -198,7 +198,7 @@ const BuyForm: FC<
 
   const combinedTokenState = [...values.tokens, values.claimableBeans];
 
-  const { fert, maxFert, humidity, actions } = useFertilizerSummary(
+  const { fert, maxFert, hasQuote, humidity, actions } = useFertilizerSummary(
     combinedTokenState,
     wstETHPrice
   );
@@ -280,8 +280,7 @@ const BuyForm: FC<
         {/* Outputs */}
         {maxFert.gt(0) && fert.eq(0) && (
           <WarningAlert>
-            This amount buys less than 1 Fertilizer, because the price of Beans
-            in the BEAN:wstETH Well rose recently.
+            At the current quote, this amount buys less than one Fertilizer.
           </WarningAlert>
         )}
         {fert?.gt(0) ? (
@@ -293,6 +292,11 @@ const BuyForm: FC<
               justifyContent="center"
             >
               <KeyboardArrowDownIcon color="secondary" />
+              <Typography>
+                {hasQuote
+                  ? 'Estimated Fertilizer received'
+                  : 'Maximum Fertilizer while awaiting a quote'}
+              </Typography>
               <Box sx={{ width: 150, pb: 1 }}>
                 <FertilizerItem
                   isNew
@@ -304,7 +308,8 @@ const BuyForm: FC<
                 />
               </Box>
               <WarningAlert>
-                The amount of Fertilizer received is: <br />
+                Maximum based on wstETH value
+                <br />
                 {values.tokens[0].amount?.gt(0) && (
                   <>
                     {displayTokenAmount(
@@ -341,11 +346,9 @@ const BuyForm: FC<
               </WarningAlert>
               {fert.lt(maxFert) && (
                 <WarningAlert>
-                  You receive {fert.toFixed(0)} Fertilizer instead of{' '}
-                  {maxFert.toFixed(0)}, because the price of Beans in the
-                  BEAN:wstETH Well rose recently. Beanstalk uses the lowest
-                  price of about the last 12 Seasons. If the new price holds
-                  that long, you receive the full amount.
+                  The estimated liquidity Beanstalk receives falls more than 1%
+                  short of the reference, reducing your estimate to{' '}
+                  {fert.toFixed(0)} Fertilizer.
                 </WarningAlert>
               )}
               <Box width="100%">
