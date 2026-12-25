@@ -18,14 +18,14 @@ const tooltips = {
   plant:
     'Add Plantable Seeds to your Seed balance. Also Mows Grown Stalk, Deposits Earned Beans and claims Earned Stalk.',
   enroot:
-    'Add Revitalized Stalk and Seeds to your Stalk and Seed balances, respectively. Also Mows Grown Stalk.',
+    'Add Revitalized Stalk and Seeds to your Stalk and Seed balances, respectively. Also Mows Grown Stalk. An Unripe Deposit must finish Germination before you can Enroot it.',
   harvest: 'Redeem debt paid back by Beanstalk for 1 Bean.',
   rinse: 'Redeem debt paid back by Beanstalk for purchasing Fertilizer.',
   claim: 'Claim Beans that have been withdrawn from the Silo.',
   grownStalk:
     'Stalk earned from Seeds. Grown Stalk does not contribute to Stalk ownership until it is Mown. Grown Stalk for a particular whitelisted asset is Mown at the beginning of any Silo interaction.',
   earnedBeans:
-    'The number of Beans earned since your last Plant. Upon Plant, Earned Beans are Deposited in the current Season.',
+    'Beans earned since your last Plant. Planted Beans are active immediately. You can transfer, Withdraw or Convert them subject to the usual route limits.',
   earnedStalk:
     'Stalk earned from Earned Beans. Earned Stalk automatically contribute to Stalk ownership even before claiming.',
   earnedSeeds:
