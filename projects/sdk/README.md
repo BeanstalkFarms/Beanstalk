@@ -41,7 +41,7 @@ const options = {
 };
 ```
 
-- `options` object is optional. If ommited, SDK will use an `ethers.getDefaultProvider()`
+- `options` object is optional. If omitted, SDK will use an `ethers.getDefaultProvider()`
 - If `rpcUrl` is provided, SDK will use a `WebSocketProvider` or `JsonRpcProvider`, depending on the protocol in the url (`ws` vs `http`)
 - If `signer` is provided, `sdk.provider` will be set to `signer.provider`
 
