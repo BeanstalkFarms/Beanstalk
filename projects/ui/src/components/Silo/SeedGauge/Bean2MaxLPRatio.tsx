@@ -229,12 +229,13 @@ const Bean2MaxLPRatio = ({ data }: IBean2MaxLPRatio) => {
               />
             )}
             <Typography>
-              {maxLP?.symbol || '--'} is currently the Max LP, i.e., the LP
-              token with the highest Gauge Points per BDV.
+              {maxLP && `${maxLP.symbol} is currently the Max LP. `}
+              The Max LP has the highest Gauge Points per BDV among LP tokens
+              with at least 1,000 non-Germinating BDV each across the Silo.
             </Typography>
           </Stack>
           <Link
-            href="https://docs.bean.money/almanac/peg-maintenance/bean-to-max-lp-seed-ratio"
+            href="https://docs.bean.money/almanac/farm/silo/seed-gauge-system"
             target="_blank"
             underline="always"
             color="primary.main"
