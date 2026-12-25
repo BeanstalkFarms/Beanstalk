@@ -535,7 +535,7 @@ const WithdrawPropProvider: FC<{
               txToast.error({
                 code: 'CALL_EXCEPTION',
                 message:
-                  'Germinating Bean Deposits currently cannot be Withdrawn. A fix is being implemented. In the meantime, you can Withdraw in 2 Seasons once your Bean Deposits are no longer Germinating. See Discord for details.',
+                  'Withdrawal failed. Refresh your Deposit balance and check the amount before trying again.',
               });
             } else {
               txToast.error(err);
