@@ -389,4 +389,19 @@ export const ebipList = [
         id: '',
       }
     },
+    {
+      id: 'ebip-26',
+      title: 'EBIP-26: Restore Unripe Well Converts and Correct Oracle, Silo and Fertilizer Accounting',
+      choices: [],
+      type: '',
+      state: 'closed',
+      start: 1798122380,
+      end: 1798122380,
+      scores: [],
+      scores_total: 0,
+      snapshot: '',
+      space: {
+        id: '',
+      }
+    },
   ];
