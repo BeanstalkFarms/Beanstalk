@@ -2,8 +2,8 @@
 
 # Beanstalk Protocol
 
-Code Version: [`b00050bf`](https://github.com/BeanstalkFarms/Beanstalk/commit/b00050bf5d344c3da2440119aa0a225547704075) <br>
-Whitepaper Version: `2.8.0`
+Code Version: `2.3.1` <br>
+Whitepaper Version: `2.3.0`
 
 ## About
 
