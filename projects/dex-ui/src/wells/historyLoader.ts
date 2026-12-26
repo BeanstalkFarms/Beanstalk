@@ -163,7 +163,11 @@ const loadFromGraph = async (sdk: BeanstalkSDK, well: Well) => {
     return event;
   });
 
-  const addEvents = ((results.well ?? {}).deposits ?? []).map((e) => {
+  // Beanstalk syncs the Wells at each Sunrise. The subgraph lists that as a deposit of no tokens.
+  const deposits = ((results.well ?? {}).deposits ?? []).filter((e) =>
+    e.reserves.some((amount) => amount.toString() !== "0")
+  );
+  const addEvents = deposits.map((e) => {
     const event: AddEvent = {
       timestamp: e.timestamp,
       type: EVENT_TYPE.ADD_LIQUIDITY,
