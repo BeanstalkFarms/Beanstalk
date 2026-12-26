@@ -16,8 +16,8 @@
 
 # Beanstalk
 
-Code Version: `3.0.1` <br>
-Whitepaper Version: `2.7.2`
+Code Version: [`b00050bf`](https://github.com/BeanstalkFarms/Beanstalk/commit/b00050bf5d344c3da2440119aa0a225547704075) <br>
+Whitepaper Version: `2.8.0`
 
 ## About
 
@@ -54,7 +54,7 @@ If you are a developer and would like to contribute, please see our [DEVELOPER.m
 Conceptual documentation on Beanstalk can be found in the [Farmers' Almanac](https://docs.bean.money/almanac). <br>
 Technical documentation on Beanstalk can be found in the [Agronomics Handbook](https://docs.bean.money/developers).
 
-The latest version of the Beanstalk Whitepaper is available [here](https://bean.money/beanstalk.pdf) (version history can be found [here](https://github.com/BeanstalkFarms/Beanstalk-Whitepaper/tree/main/version-history)).
+The latest version of the Beanstalk Whitepaper is available [here](https://bean.money/beanstalk.pdf) (version history can be found [here](https://github.com/BeanstalkFarms/Beanstalk-Whitepaper/tree/master/version-history)).
 
 ## Governance
 
