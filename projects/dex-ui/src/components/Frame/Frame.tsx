@@ -105,7 +105,7 @@ export const Frame: FC<{}> = ({ children }) => {
               </Box>
             </MobileLargeNavRow>
             <MobileNavRow
-              href="https://immunefi.com/bounty/beanstalk/"
+              href="https://app.sherlock.xyz/bug-bounties/a80bd46f-8b8a-45f7-a245-563d41566d69"
               rel="noopener noreferrer"
               target="_blank"
               onClick={() => setMobileMenuOpen(false)}

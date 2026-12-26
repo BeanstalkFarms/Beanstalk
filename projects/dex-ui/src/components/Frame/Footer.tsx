@@ -16,7 +16,11 @@ export const Footer = () => (
       </InfoText>
       <StyledLink>Visit the Docs →</StyledLink>
     </Box>
-    <Box href="https://immunefi.com/bounty/beanstalk/" rel="noopener noreferrer" target="_blank">
+    <Box
+      href="https://app.sherlock.xyz/bug-bounties/a80bd46f-8b8a-45f7-a245-563d41566d69"
+      rel="noopener noreferrer"
+      target="_blank"
+    >
       <InfoText>
         <span role="img" aria-label="Bug Bounty">
           👾 Basin Bug Bounty Program
