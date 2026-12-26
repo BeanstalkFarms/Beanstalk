@@ -20,7 +20,7 @@ export type { EventManager } from "src/lib/events/EventManager";
 // Modules
 export { FarmWorkflow, FarmFromMode, FarmToMode } from "src/lib/farm";
 export type { StepGenerator } from "src/classes/Workflow";
-export type { ConvertDetails } from "src/lib/silo/Convert";
+export type { ConvertDetails, ConvertEstimate } from "src/lib/silo/Convert";
 export type { TokenSiloBalance, Deposit } from "src/lib/silo/types";
 export type { TokenBalance } from "src/lib/tokens";
 export { AdvancedPipeWorkflow, Clipboard } from "src/lib/depot";

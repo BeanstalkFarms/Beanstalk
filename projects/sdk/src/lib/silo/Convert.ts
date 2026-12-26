@@ -2,6 +2,7 @@ import { TokenValue } from "@beanstalk/sdk-core";
 import { ContractTransaction, PayableOverrides } from "ethers";
 import { ERC20Token, Token } from "src/classes/Token";
 import { BeanstalkSDK } from "../BeanstalkSDK";
+import { Clipboard } from "../depot/clipboard";
 import { ConvertEncoder } from "./ConvertEncoder";
 import { Deposit } from "./types";
 import { normaliseERC20, pickCrates, sortCratesByBDVRatio, sortCratesByStem } from "./utils";
@@ -15,6 +16,30 @@ export type ConvertDetails = {
   crates: Deposit[];
 };
 
+export type ConvertEstimate = {
+  /** The least that the convert may give: `amountOut` less the slippage. */
+  minAmountOut: TokenValue;
+  /** The Deposits to convert, with the BDV and Stalk that they have before the convert. */
+  conversion: ConvertDetails;
+  /** What the convert gives now. */
+  amountOut: TokenValue;
+  /** The BDV of all of `amountOut`. */
+  toBdv: TokenValue;
+  /**
+   * The part of `toBdv` that germinates. If the output is worth more than the input, Beanstalk puts
+   * the rest in a second Deposit, which has no Grown Stalk and germinates.
+   */
+  germinatingBdv: TokenValue;
+  /**
+   * The share of the recorded BDV and Grown Stalk that the convert loses now, from 0 to 1. This
+   * happens if the price in the Well moved against the convert by more than about 2% since its Pump
+   * last caught up. `toBdv` is still at least what the output is worth.
+   */
+  loss: TokenValue;
+  /** The Grown Stalk that the convert loses now: `loss` of the Grown Stalk of `conversion`. */
+  grownStalkLost: TokenValue;
+};
+
 export class Convert {
   static sdk: BeanstalkSDK;
   readonly paths: Map<Token, ERC20Token[]>;
@@ -23,7 +48,7 @@ export class Convert {
     Convert.sdk = sdk;
 
     this.paths = new Map<Token, ERC20Token[]>();
-    
+
     // BEAN<>LP
     this.paths.set(Convert.sdk.tokens.BEAN, [
       Convert.sdk.tokens.BEAN,
@@ -67,69 +92,202 @@ export class Convert {
     ]);
   }
 
+  /**
+   * Converts Deposits of `fromToken` to `toToken`.
+   *
+   * @param slippage The most that the output may be below the estimate, in percent.
+   * @param maxLoss The most of the BDV and Grown Stalk that may be lost, in percent. If the convert
+   * would lose more now, it is not sent. See `loss` in {@link ConvertEstimate}.
+   */
   async convert(
     fromToken: Token,
     toToken: Token,
     fromAmount: TokenValue,
     slippage: number = 0.1,
-    overrides: PayableOverrides = {}
+    overrides: PayableOverrides = {},
+    maxLoss: number = slippage
   ): Promise<ContractTransaction> {
     Convert.sdk.debug("silo.convert()", { fromToken, toToken, fromAmount });
 
     // Get convert estimate and details
-    const { minAmountOut, conversion } = await this.convertEstimate(
+    const { minAmountOut, conversion, loss } = await this.convertEstimate(
       fromToken,
       toToken,
       fromAmount,
       slippage
     );
 
+    const lossPct = loss.toNumber() * 100;
+    if (lossPct > maxLoss) {
+      throw new Error(
+        `The price in the Well moved: this convert would lose ${lossPct.toFixed(2)}% of its Grown Stalk`
+      );
+    }
+
     // encoding
     const encoding = this.calculateEncoding(fromToken, toToken, fromAmount, minAmountOut);
 
     // format parameters
-    const crates = conversion.crates.map((crate) => crate.stem.toString());
-    const amounts = conversion.crates.map((crate) => crate.amount.toBlockchain());
+    const { stems, amounts } = this.formatCrates(conversion);
 
     // execute
-    return Convert.sdk.contracts.beanstalk.convert(encoding, crates, amounts, overrides);
+    return Convert.sdk.contracts.beanstalk.convert(encoding, stems, amounts, overrides);
   }
 
+  /**
+   * Estimates a convert. All numbers come from Beanstalk: its view functions, and a static call of
+   * the convert itself.
+   *
+   * Throws if Beanstalk would refuse the convert now, with its reason. For example, more than the
+   * Convert Capacity left is "Convert: Non-zero Stalk Penalty".
+   */
   async convertEstimate(
     fromToken: Token,
     toToken: Token,
     fromAmount: TokenValue,
     slippage: number = 0.1
-  ): Promise<{ minAmountOut: TokenValue; conversion: ConvertDetails }> {
+  ): Promise<ConvertEstimate> {
     Convert.sdk.debug("silo.convertEstimate()", { fromToken, toToken, fromAmount });
     await this.validateTokens(fromToken, toToken);
 
-    const balance = await Convert.sdk.silo.getBalance(fromToken);
+    const { beanstalk } = Convert.sdk.contracts;
+    const [account, balance, currentSeason, maxAmountIn] = await Promise.all([
+      Convert.sdk.getAccount(),
+      Convert.sdk.silo.getBalance(fromToken),
+      Convert.sdk.sun.getSeason(),
+      beanstalk.getMaxAmountIn(fromToken.address, toToken.address)
+    ]);
     Convert.sdk.debug("silo.convertEstimate(): deposited balance", { balance });
 
     if (balance.amount.lt(fromAmount)) {
       throw new Error("Insufficient balance");
     }
-
-    const currentSeason = await Convert.sdk.sun.getSeason();
+    // Beanstalk skips Deposits that germinate.
+    if (balance.convertibleAmount.lt(fromAmount)) {
+      throw new Error("Insufficient balance: some of these Deposits are still germinating");
+    }
+    // Beanstalk lowers a larger amount to the maximum, which then gives less than `minAmountOut`.
+    if (maxAmountIn.lt(fromAmount.toBigNumber())) {
+      const max = fromToken.fromBlockchain(maxAmountIn).toHuman();
+      throw new Error(
+        `At most ${max} ${fromToken.symbol} can be converted to ${toToken.symbol} now`
+      );
+    }
 
     const conversion = this.calculateConvert(
       fromToken,
       toToken,
       fromAmount,
-      balance.deposits,
+      balance.convertibleDeposits,
       currentSeason
     );
 
-    const amountOutBN = await Convert.sdk.contracts.beanstalk.getAmountOut(
-      fromToken.address,
-      toToken.address,
-      conversion.amount.toBigNumber()
-    );
+    const [amountOutBN, loss] = await Promise.all([
+      beanstalk.getAmountOut(fromToken.address, toToken.address, conversion.amount.toBigNumber()),
+      this.getConvertLoss(fromToken, toToken)
+    ]);
     const amountOut = toToken.fromBlockchain(amountOutBN);
     const minAmountOut = amountOut.pct(100 - slippage);
 
-    return { minAmountOut, conversion };
+    const { toBdv, germinatingBdv } = await this.simulateConvert(
+      account,
+      fromToken,
+      toToken,
+      conversion,
+      minAmountOut
+    );
+
+    const grownStalk = conversion.crates.reduce(
+      (total, crate) => total.add(crate.stalk.grown),
+      Convert.sdk.tokens.STALK.amount(0)
+    );
+
+    return {
+      minAmountOut,
+      conversion,
+      amountOut,
+      toBdv,
+      germinatingBdv,
+      loss,
+      grownStalkLost: grownStalk.mul(loss)
+    };
+  }
+
+  /**
+   * The share of its recorded BDV and Grown Stalk that a convert loses now, from 0 to 1. Only a
+   * convert between Beans and LP can lose any. See `loss` in {@link ConvertEstimate}.
+   */
+  async getConvertLoss(fromToken: Token, toToken: Token): Promise<TokenValue> {
+    const isBeanLP = !fromToken.isUnripe && !toToken.isUnripe && fromToken.isLP !== toToken.isLP;
+    if (!isBeanLP) return TokenValue.fromHuman(0, 18);
+
+    const missing = await Convert.sdk.contracts.beanstalk.getMissingConvertOutput(
+      fromToken.isLP ? fromToken.address : toToken.address,
+      toToken.isLP
+    );
+    return TokenValue.fromBlockchain(missing, 18);
+  }
+
+  /**
+   * Runs the convert in a static call, and reads the new Deposit after it.
+   */
+  private async simulateConvert(
+    account: string,
+    fromToken: Token,
+    toToken: Token,
+    conversion: ConvertDetails,
+    minAmountOut: TokenValue
+  ) {
+    const { beanstalk } = Convert.sdk.contracts;
+    const { BEAN } = Convert.sdk.tokens;
+    const { stems, amounts } = this.formatCrates(conversion);
+    const encoding = this.calculateEncoding(fromToken, toToken, conversion.amount, minAmountOut);
+
+    const [convertResult, depositResult] = await beanstalk.callStatic.advancedFarm(
+      [
+        {
+          callData: beanstalk.interface.encodeFunctionData("convert", [encoding, stems, amounts]),
+          clipboard: Clipboard.encode([])
+        },
+        {
+          // The stem is the first value that `convert` returns.
+          callData: beanstalk.interface.encodeFunctionData("getDeposit", [
+            account,
+            toToken.address,
+            0
+          ]),
+          clipboard: Clipboard.encodeSlot(0, 0, 2)
+        }
+      ],
+      { from: account }
+    );
+    const { toStem, toBdv } = beanstalk.interface.decodeFunctionResult("convert", convertResult);
+    const after = beanstalk.interface.decodeFunctionResult("getDeposit", depositResult);
+
+    // A convert to the same token has a single output.
+    if (fromToken.equals(toToken)) {
+      return { toBdv: BEAN.fromBlockchain(toBdv), germinatingBdv: BEAN.amount(0) };
+    }
+
+    const [[, bdvBefore], germinatingStem] = await Promise.all([
+      beanstalk.getDeposit(account, toToken.address, toStem),
+      beanstalk.getGerminatingStem(toToken.address)
+    ]);
+    const bdvAtStem = after[1].sub(bdvBefore);
+    // Without enough Grown Stalk, the whole output germinates.
+    const germinatingBdv = toStem.gte(germinatingStem) ? toBdv : toBdv.sub(bdvAtStem);
+
+    return {
+      toBdv: BEAN.fromBlockchain(toBdv),
+      germinatingBdv: BEAN.fromBlockchain(germinatingBdv)
+    };
+  }
+
+  private formatCrates(conversion: ConvertDetails) {
+    return {
+      stems: conversion.crates.map((crate) => crate.stem.toString()),
+      amounts: conversion.crates.map((crate) => crate.amount.toBlockchain())
+    };
   }
 
   calculateConvert(
@@ -178,7 +336,7 @@ export class Convert {
     // Ensure token instances.
     const fromToken = Convert.sdk.tokens.findByAddress(_fromToken.address);
     const toToken = Convert.sdk.tokens.findByAddress(_toToken.address);
-  
+
     if (!fromToken || !toToken) {
       throw new Error(`Unknown token ${_fromToken.address} or ${_toToken.address}`);
     }
@@ -188,7 +346,9 @@ export class Convert {
     const isToWlLP = Convert.sdk.tokens.wellLP.has(toToken);
 
     if (deprecatedLPs.has(fromToken) || deprecatedLPs.has(toToken)) {
-      throw new Error(`Deprecated LP conversion pathway: ${fromToken.address} -> ${toToken.address}`);
+      throw new Error(
+        `Deprecated LP conversion pathway: ${fromToken.address} -> ${toToken.address}`
+      );
     }
 
     if (fromToken.equals(toToken)) {

@@ -17,7 +17,7 @@ import {
   DepositTokensPermitMessage
 } from "./silo/types";
 import { Transfer } from "./silo/Transfer";
-import { Convert, ConvertDetails } from "./silo/Convert";
+import { Convert, ConvertEstimate } from "./silo/Convert";
 
 export class Silo {
   static sdk: BeanstalkSDK;
@@ -165,6 +165,9 @@ export class Silo {
    * @param fromToken Token to convert from
    * @param toToken  Token to cnvert to
    * @param fromAmount Amount to convert
+   * @param slippage The most that the output may be below the estimate, in percent
+   * @param maxLoss The most of the BDV and Grown Stalk that may be lost, in percent. The convert is
+   * not sent if it would lose more now. `convertEstimate` returns the `loss`.
    * @returns Promise of Transaction
    */
   async convert(
@@ -172,9 +175,10 @@ export class Silo {
     toToken: Token,
     fromAmount: TokenValue,
     slippage: number = 0.1,
-    overrides: PayableOverrides = {}
+    overrides: PayableOverrides = {},
+    maxLoss: number = slippage
   ) {
-    return this.siloConvert.convert(fromToken, toToken, fromAmount, slippage, overrides);
+    return this.siloConvert.convert(fromToken, toToken, fromAmount, slippage, overrides, maxLoss);
   }
 
   /**
@@ -182,16 +186,17 @@ export class Silo {
    * @param fromToken
    * @param toToken
    * @param fromAmount
-   * @returns An object containing minAmountOut, which is the estimated convert amount
-   * and conversion, which contains details of the convert operation. conversion property
-   * would be useful in a UI
+   * @param slippage The most that the output may be below the estimate, in percent
+   * @returns What the convert gives and loses now, and the Deposits that it uses. See
+   * `ConvertEstimate`. Throws if Beanstalk would refuse the convert now.
    */
   async convertEstimate(
     fromToken: Token,
     toToken: Token,
-    fromAmount: TokenValue
-  ): Promise<{ minAmountOut: TokenValue; conversion: ConvertDetails }> {
-    return this.siloConvert.convertEstimate(fromToken, toToken, fromAmount);
+    fromAmount: TokenValue,
+    slippage: number = 0.1
+  ): Promise<ConvertEstimate> {
+    return this.siloConvert.convertEstimate(fromToken, toToken, fromAmount, slippage);
   }
 
   /**

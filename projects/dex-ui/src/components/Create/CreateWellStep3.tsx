@@ -22,14 +22,14 @@ const useWellDetailsDefaultValues = () => {
   const { wellImplementation, wellTokens, wellFunction } = useCreateWell();
   const sdk = useSdk();
 
-  const wellDotSolL2 = sdk.wells.addresses.WELL_DOT_SOL.ARBITRUM_MAINNET;
+  const wellUpgradeable = sdk.wells.addresses.WELL_UPGRADEABLE.ARBITRUM_MAINNET;
 
   const wellName = wellFunction?.name;
   const wellSymbol = wellFunction?.symbol;
   const token1 = wellTokens?.token1?.symbol;
   const token2 = wellTokens?.token2?.symbol;
 
-  const upgradeable = wellImplementation?.toLowerCase() === wellDotSolL2.toLowerCase();
+  const upgradeable = wellImplementation?.toLowerCase() === wellUpgradeable;
   const upgradeableNameFragment = upgradeable ? " Upgradeable " : "";
   const upgradeableSymbolFragment = upgradeable ? "U-" : "";
 

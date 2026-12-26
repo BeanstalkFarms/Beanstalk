@@ -39,7 +39,7 @@ export const useMultiFlowPumpTWAReserves = () => {
             address: pump.address as `0x{string}`,
             abi: MULTI_PUMP_ABI,
             functionName: "readTwaReserves",
-            args: [well.address, wellOracleSnapshots[idx], seasonTimestamp.toString(), "0x"]
+            args: [well.address, wellOracleSnapshots[idx], seasonTimestamp.toString(), pump.data]
           });
         });
 
@@ -49,13 +49,16 @@ export const useMultiFlowPumpTWAReserves = () => {
       const twaReservesResult: any[] = await multicall(config, { contracts: calls });
 
       const mapping: Record<string, TokenValue[]> = {};
+      // The results are in the order of `calls`: each Pump of the first Well, then of the next.
+      let resultIndex = 0;
 
       whitelistedWells.forEach((well) => {
         const twa = [TokenValue.ZERO, TokenValue.ZERO];
         const numPumps = well.pumps?.length || 1;
 
-        well.pumps?.forEach((_pump, index) => {
-          const indexedResult = twaReservesResult[index];
+        well.pumps?.forEach(() => {
+          const indexedResult = twaReservesResult[resultIndex];
+          resultIndex += 1;
           if (indexedResult.error) return;
 
           const reserves = indexedResult?.result?.[0];

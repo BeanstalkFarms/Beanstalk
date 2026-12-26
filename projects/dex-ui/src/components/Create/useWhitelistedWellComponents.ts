@@ -140,6 +140,13 @@ const MultiFlowPump: WellComponentInfo = {
   }
 };
 
+/// The Pump for new Wells on Arbitrum. The audits and the block above are those of an earlier one.
+const MultiFlowPumpV1_2: WellComponentInfo = {
+  ...MultiFlowPump,
+  component: { ...MultiFlowPump.component, fullName: "Multi Flow Pump" },
+  info: [{ label: "Deployed By", value: "Beanstalk Farms", imgSrc: BeanstalkFarmsLogo }]
+};
+
 const ConstantProduct2: WellComponentInfo = {
   address: "",
   component: {
@@ -204,10 +211,11 @@ export const useWhitelistedWellComponents = () => {
       sdk.chainId,
       sdk.wells.addresses.WELL_DOT_SOL.get(sdk.chainId)
     );
+    const multiFlowV1_2 = sdk.wells.addresses.MULTI_FLOW_PUMP_V1_2.get(sdk.chainId);
     const multiFlow = getComponentWithUpdateLinks(
-      MultiFlowPump,
+      multiFlowV1_2 ? MultiFlowPumpV1_2 : MultiFlowPump,
       sdk.chainId,
-      sdk.wells.addresses.MULTI_FLOW_PUMP_V1_1.get(sdk.chainId)
+      multiFlowV1_2 || sdk.wells.addresses.MULTI_FLOW_PUMP_V1_1.get(sdk.chainId)
     );
     const cp2 = getComponentWithUpdateLinks(
       ConstantProduct2,

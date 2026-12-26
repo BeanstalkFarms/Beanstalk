@@ -61,25 +61,43 @@ export const addresses = {
   }),
 
   // ---- Well Components ----
+  // On Arbitrum, these are the contracts that the whitelisted BEAN Wells use. A Well can change its
+  // Pump and Well Function: `Well.loadWell` reads those of a Well from the Well itself.
+
   // Pumps
+  /**
+   * On Arbitrum, the Pump of BEAN:WBTC, BEAN:USDC and BEAN:USDT since December 24, 2026.
+   * Use it for new Wells. The contract itself has no version number.
+   */
+  MULTI_FLOW_PUMP_V1_2: Address.make({
+    [ChainId.ARBITRUM_MAINNET]: "0x8F83F259a9F28F1e6253475b961D6aAA76CbC146"
+  }),
+  /**
+   * On Arbitrum, the Pump of BEAN:WETH, BEAN:wstETH and BEAN:weETH.
+   */
   MULTI_FLOW_PUMP_V1_1: Address.make({
     [ChainId.ETH_MAINNET]: "0xBA51AaaAa95bA1d5efB3cB1A3f50a09165315A17",
-    [ChainId.ARBITRUM_MAINNET]: "0xBA150000D1E90C3a1FC4CC385bB43C403b4a006c"
+    [ChainId.ARBITRUM_MAINNET]: "0xBA150002660BbCA20675D1C1535Cd76C98A95b13"
   }),
 
   // Well Functions
   CONSTANT_PRODUCT_2_V2: Address.make({
     [ChainId.ETH_MAINNET]: "0xBA150C2ae0f8450D4B832beeFa3338d4b5982d26",
-    [ChainId.ARBITRUM_MAINNET]: "0xbA1500c28C8965521f47F17Fc21A7829D6E1343e"
+    [ChainId.ARBITRUM_MAINNET]: "0xBA15000450Bf6d48ec50BD6327A9403E401b72b4"
   }),
+  /** Stable2 1.2.0, used by BEAN:USDC and BEAN:USDT since December 24, 2026. */
   STABLE2: Address.make({
-    [ChainId.ARBITRUM_MAINNET]: "0xba150052e11591D0648b17A0E608511874921CBC"
+    [ChainId.ARBITRUM_MAINNET]: "0x9a87E68a7F761bFef20da3e4d8E16C6811E59976"
   }),
 
   // Well Implementations
   WELL_DOT_SOL: Address.make({
     [ChainId.ETH_MAINNET]: "0xba510e11eeb387fad877812108a3406ca3f43a4b",
     [ChainId.ARBITRUM_MAINNET]: "0xBA5106bd62b342afAcB93f1078fe60177A62d1a9"
+  }),
+  /** The implementation of the whitelisted BEAN Wells, which are upgradeable. */
+  WELL_UPGRADEABLE: Address.make({
+    [ChainId.ARBITRUM_MAINNET]: "0xBA510995783111be5301d93CCfD5dE4e3B28e50B"
   }),
 
   STABLE2_LOOKUP: Address.make({
