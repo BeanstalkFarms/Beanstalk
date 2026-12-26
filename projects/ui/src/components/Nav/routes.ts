@@ -5,7 +5,7 @@ import githubIcon from '~/img/beanstalk/interface/nav/github.svg';
 import governanceIcon from '~/img/beanstalk/interface/nav/governance.svg';
 import swapIcon from '~/img/beanstalk/interface/nav/trade.svg';
 import twitterIcon from '~/img/beanstalk/interface/nav/twitter.svg';
-import immunefiIcon from '~/img/beanstalk/interface/nav/immunefi.svg';
+import bugBountyIcon from '~/img/beanstalk/interface/nav/bug-bounty.svg';
 import docsIcon from '~/img/beanstalk/interface/nav/docs.svg';
 import disclosuresIcon from '~/img/beanstalk/interface/nav/disclosures.svg';
 import analyticsIcon from '~/img/beanstalk/interface/nav/stats.svg';
@@ -115,8 +115,8 @@ const ROUTES: { [key in RouteKeys]: RouteData[] } = {
     {
       path: 'bugbounty',
       title: 'Bug Bounty',
-      href: 'https://immunefi.com/bounty/beanstalk',
-      icon: immunefiIcon,
+      href: 'https://app.sherlock.xyz/bug-bounties/a80bd46f-8b8a-45f7-a245-563d41566d69',
+      icon: bugBountyIcon,
     },
     {
       path: 'twitter',

@@ -84,7 +84,7 @@ export default function useFertilizerSummary(
 
   const data = buildSummary();
 
-  // The USD value. Beanstalk issues less if the price of Beans rose recently.
+  // The whole-dollar value of wstETH caps the amount of Fertilizer.
   const maxFert = data.wstETH
     .multipliedBy(wstETHPrice.toHuman())
     .dp(0, BigNumber.ROUND_DOWN);
@@ -102,5 +102,5 @@ export default function useFertilizerSummary(
     amountOut: humidity.plus(1).times(data.fert),
   });
 
-  return { ...data, maxFert };
+  return { ...data, maxFert, hasQuote: fertOut !== undefined };
 }

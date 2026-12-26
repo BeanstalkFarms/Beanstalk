@@ -483,7 +483,7 @@ const TransferPropProvider: FC<{
               txToast.error({
                 code: 'CALL_EXCEPTION',
                 message:
-                  'Germinating Bean Deposits currently cannot be Transferred. A fix is being implemented. In the meantime, you can Transfer in 2 Seasons once your Bean Deposits are no longer Germinating. See Discord for details.',
+                  'Transfer failed. Refresh your Deposit balance and check the amount before trying again.',
               });
             } else {
               txToast.error(err);

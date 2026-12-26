@@ -195,7 +195,7 @@ const advancedViewColumns: ISeedGaugeColumn[] = [
     key: 'gaugePointsPerBDV',
     header: 'Gauge Points per BDV',
     headerTooltip:
-      'The whitelisted LP token with the highest Gauge Points per BDV is the Max LP token.',
+      'The Max LP has the highest Gauge Points per BDV among LP tokens with at least 1,000 non-Germinating BDV each across the Silo. Gauge Points can still change below this threshold.',
     render: ({ gaugePointsPerBdv, isAllocatedGP }) => (
       <Typography color={isAllocatedGP ? 'text.primary' : 'text.tertiary'}>
         {isAllocatedGP

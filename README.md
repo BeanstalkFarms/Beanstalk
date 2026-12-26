@@ -66,9 +66,7 @@ Read more about Beanstalk audits [here](https://docs.bean.money/almanac/protocol
 
 ## Bug Bounty Program
 
-The Beanstalk DAO partnered with Immunefi to launch a bug bounty program with rewards up to **1.1M Beans**.
-
-You can find the bug bounty program and submit bug reports [here](https://immunefi.com/bounty/beanstalk).
+Submit Beanstalk vulnerability reports through [Sherlock](https://app.sherlock.xyz/bug-bounties/a80bd46f-8b8a-45f7-a245-563d41566d69). Check the program page for current scope, rewards and submission instructions.
 
 ## Contracts
 
