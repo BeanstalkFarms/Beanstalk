@@ -1,3 +1,4 @@
+import { ChainId, ChainResolver } from "@beanstalk/sdk-core";
 import { ethers } from "ethers";
 import { BlockchainUtils } from "./BlockchainUtils";
 import { WellsSDK } from "../../src/lib/WellsSDK";
@@ -27,11 +28,14 @@ export const setupConnection = (provider: ethers.providers.JsonRpcProvider = get
 
 export const getTestUtils = () => {
   const { signer, account } = setupConnection();
-  const wellsSdk = new WellsSDK({
-    signer
-  });
-
-  const utils = new BlockchainUtils(wellsSdk);
-
-  return { wellsSdk, utils, account };
+  // The signer uses local chain 1337, but Anvil forks Ethereum. A signer-only
+  // WellsSDK resolves addresses from the default chain at construction time.
+  const original = ChainResolver.defaultChainId;
+  try {
+    ChainResolver.setDefaultChainId(ChainId.ETH_MAINNET);
+    const wellsSdk = new WellsSDK({ signer });
+    return { wellsSdk, utils: new BlockchainUtils(wellsSdk), account };
+  } finally {
+    ChainResolver.setDefaultChainId(original);
+  }
 };
