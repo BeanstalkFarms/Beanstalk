@@ -1,0 +1,162 @@
+name: Release SDK packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Leave dry-run first. To publish, paste the exact confirmation from the dry run.
+        required: true
+        default: dry-run
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sdk-packages
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'BeanstalkFarms/Beanstalk' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org
+      - name: Build and test all three packages
+        run: |
+          corepack enable
+          yarn install --immutable
+          yarn build
+          yarn sdk-core:test
+          yarn jest --selectProjects sdk-wells --runInBand --testPathPattern='src/.*test.ts$|ethereumFork.test.ts'
+          yarn jest --selectProjects sdk --runInBand --runTestsByPath projects/sdk/src/lib/silo/ConvertEstimate.test.ts
+
+      - name: Pack and verify versions, exports and registry integrity
+        id: preflight
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          cat > "$RUNNER_TEMP/release.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+          import { setTimeout as wait } from 'node:timers/promises';
+
+          const { RUNNER_TEMP: dir, GITHUB_SHA, CONFIRMATION } = process.env;
+          const plan = dir + '/packages.json';
+          const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 8e6 });
+          const hash = file => 'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64');
+
+          async function published({ name, version, integrity }) {
+            const url = 'https://registry.npmjs.org/' + name.replace('/', '%2f');
+            const response = await fetch(url, { cache: 'no-store' });
+            if (response.status === 404) return false;
+            assert.equal(response.status, 200, name + ' registry lookup failed');
+            const data = await response.json();
+            assert.equal(data.name, name);
+            const latest = data['dist-tags'].latest;
+            if (latest) {
+              assert.match(latest, /^\d+\.\d+\.\d+$/);
+              assert(version.localeCompare(latest, 'en', { numeric: true }) >= 0, 'Refusing downgrade of ' + name);
+            }
+            const existing = data.versions[version];
+            if (!existing) return false;
+            assert.equal(existing.dist.integrity, integrity, name + '@' + version + ' differs from npm');
+            return true;
+          }
+
+          if (process.argv[2] === 'prepare') {
+            const versions = {};
+            const packages = [];
+            for (const pkg of ['sdk-core', 'sdk-wells', 'sdk']) {
+              const path = 'projects/' + pkg + '/package.json';
+              const original = readFileSync(path, 'utf8');
+              const manifest = JSON.parse(original);
+              const { name, version } = manifest;
+              assert.equal(name, '@beanstalk/' + pkg);
+              assert.match(version, /^\d+\.\d+\.\d+$/);
+              const file = dir + '/' + pkg + '.tgz';
+              // Legacy entry points must match the actual bundles in the export map.
+              const entry = manifest.exports['.'];
+              try {
+                Object.assign(manifest, { main: entry.default, module: entry.module, browser: entry.browser });
+                writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
+                run('yarn', 'workspace', name, 'pack', '--out', file);
+              } finally {
+                writeFileSync(path, original);
+              }
+              const packed = JSON.parse(run('tar', '-xOf', file, 'package/package.json'));
+              assert.equal(packed.name, name);
+              assert.equal(packed.version, version);
+              for (const [dep, expected] of Object.entries(versions)) assert.equal(packed.dependencies[dep], expected);
+              versions[name] = version;
+              const dry = JSON.parse(run('npm', 'publish', file, '--dry-run', '--ignore-scripts', '--access=public', '--json'));
+              assert.equal(dry.id, name + '@' + version);
+              assert.equal(dry.integrity, hash(file));
+              const files = new Set(dry.files.map(f => './' + f.path));
+              const exports = Object.values(packed.exports).flatMap(Object.values);
+              for (const target of [packed.main, packed.module, packed.browser, packed.typings, ...exports]) {
+                assert(files.has(target), name + ' missing ' + target);
+              }
+              const item = { name, version, file, integrity: dry.integrity };
+              console.log(dry.id, dry.integrity, await published(item) ? 'already published' : 'ready');
+              packages.push(item);
+            }
+            const digest = createHash('sha256').update(packages.map(p => p.integrity).join(' ')).digest('hex');
+            const confirmation = ['publish', ...Object.values(versions), GITHUB_SHA, digest].join(' ');
+            console.log('Confirmation (Core, Wells, SDK, commit, bundle digest):', confirmation);
+            if (CONFIRMATION !== 'dry-run') {
+              assert.equal(CONFIRMATION, confirmation, 'Use the exact dry-run confirmation for this commit');
+              writeFileSync(plan, JSON.stringify(packages));
+              appendFileSync(process.env.GITHUB_OUTPUT, 'publish=true\n');
+            }
+          } else if (process.argv[2] === 'publish') {
+            assert(process.env.NODE_AUTH_TOKEN, 'Missing npm release credential');
+            for (const item of JSON.parse(readFileSync(plan))) {
+              assert.equal(hash(item.file), item.integrity);
+              if (await published(item)) continue;
+              console.log(run('npm', 'publish', item.file, '--ignore-scripts', '--access=public'));
+              for (let attempt = 1; !(await published(item)); attempt++) {
+                assert(attempt < 12, 'npm has not confirmed ' + item.name);
+                await wait(5000);
+              }
+            }
+          }
+          JS
+          node "$RUNNER_TEMP/release.mjs" prepare
+
+      - name: Test a clean install of the packed SDKs
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund ethers@5.6.8 ../sdk-core.tgz ../sdk-wells.tgz ../sdk.tgz
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { createRequire } = require('node:module');
+          const SDKs = { 'sdk-core': 'TokenValue', 'sdk-wells': 'WellsSDK', sdk: 'BeanstalkSDK' };
+          const installed = [];
+          for (const [pkg, symbol] of Object.entries(SDKs)) {
+            const name = '@beanstalk/' + pkg;
+            assert.equal(typeof require(name)[symbol], 'function');
+            const fromPackage = createRequire(require.resolve(name));
+            for (const dep of installed) assert.equal(fromPackage.resolve(dep), require.resolve(dep));
+            installed.push(name);
+          }
+          JS
+          echo 'import type { ConvertDetails, ConvertEstimate } from "@beanstalk/sdk";' > consumer.ts
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --noEmit --skipLibCheck --target ES2020 --module Node16 consumer.ts
+
+      - name: Publish Core, Wells, then SDK and verify each on npm
+        if: steps.preflight.outputs.publish == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.YARN_NPM_AUTH_TOKEN }}
+        run: node "$RUNNER_TEMP/release.mjs" publish
