@@ -61,25 +61,9 @@ You can read more about BIPs [here](https://docs.bean.money/almanac/governance/p
 
 Emergency Beanstalk Improvement Proposals, or EBIPs, are emergency proposals to change Beanstalk that are decided on and committed by the [Beanstalk Community Multisig (BCM)](https://docs.bean.money/almanac/governance/beanstalk/bcm-process).
 
-You can read about the BCM's Emergency Response Procedures [here](https://docs.bean.money/governance/beanstalk/bcm-process#emergency-response-procedures).
+You can read about the BCM's Emergency Response Procedures [here](https://docs.bean.money/almanac/governance/beanstalk/bcm-process#emergency-response-procedures).
 
-* [EBIP-0](https://bean.money/ebip-0): Earned Beans Forfeiture
-* [EBIP-1](https://bean.money/ebip-1): Remove Chop
-* [EBIP-2](https://bean.money/ebip-2): deltaB Cap
-* [EBIP-3](https://bean.money/ebip-3): Pod Listing Cancellation
-* [EBIP-4](https://bean.money/ebip-4): Remove V1 Pod Order Functions
-* [EBIP-5](https://bean.money/ebip-5): Remove transferTokenFrom Function
-* [EBIP-6](https://bean.money/ebip-6): Resolve EBIP-4 and EBIP-5
-* [EBIP-7](https://bean.money/ebip-7): Enroot BDV Update
-* [EBIP-8](https://bean.money/ebip-8): Enroot BDV Rounding
-* [EBIP-9](https://bean.money/ebip-9): Temporarily Disable the Well Minting Oracle
-* [EBIP-10](https://bean.money/ebip-10): Fix Bean to LP Well Convert
-* [EBIP-11](https://bean.money/ebip-11): Upgrade Minting Oracle to 60 Minute TWA ETH/USD Price
-* [EBIP-12](https://bean.money/ebip-12): Remove Convert
-* [EBIP-13](https://bean.money/ebip-13): Re-Add Convert
-* [EBIP-14](https://bean.money/ebip-14): Remove Vesting Period
-* [EBIP-15](https://bean.money/ebip-15): Seed Gauge System Fixes
-* [EBIP-16](https://bean.money/ebip-16): Fix Germinating Earned Bean Deposits
+[Browse all EBIPs in the governance archive](https://github.com/BeanstalkFarms/Beanstalk-Governance-Proposals/tree/master/bip/ebip).
 
 ## Beanstalk Operations Proposal (BOP)
 
