@@ -11,14 +11,19 @@ import TokenIcon from '~/components/Common/TokenIcon';
 import FarmerChip from '~/components/Common/FarmerChip';
 import { BEAN, PODS } from '~/constants/tokens';
 
+import { getMaxListingBeans } from './podListing';
+
 const FillListing: React.FC<{}> = () => {
   const { listingID } = useParams<{ listingID: string }>();
   const { data: podListing, loading, error } = usePodListing(listingID);
   const beanstalk = useBeanstalkContract();
+  const [filledListing, setFilledListing] = useState<string>();
 
   /// Verify that this listing is still live via the contract.
   const [listingValid, setListingValid] = useState<null | boolean>(null);
   useEffect(() => {
+    let active = true;
+    setListingValid(null);
     if (listingID) {
       (async () => {
         try {
@@ -26,14 +31,26 @@ const FillListing: React.FC<{}> = () => {
             .getPodListing('0', listingID.toString())
             .then(bigNumberResult);
           console.debug('[pages/listing] listing = ', _listing);
-          setListingValid(_listing?.gt(0));
+          if (active) setListingValid(_listing?.gt(0));
         } catch (e) {
           console.error(e);
-          setListingValid(false);
+          if (active) setListingValid(false);
         }
       })();
     }
+    return () => {
+      active = false;
+    };
   }, [beanstalk, listingID]);
+
+  // A partial fill also retires this listing. Any remainder has a new index.
+  if (podListing && filledListing === podListing.id) {
+    return (
+      <Typography role="status">
+        Purchase confirmed. Select another listing to buy more Pods.
+      </Typography>
+    );
+  }
 
   /// Loading isn't complete until listingValid is set
   if (loading || listingValid === null) {
@@ -67,30 +84,33 @@ const FillListing: React.FC<{}> = () => {
           <FarmerChip account={podListing.account} />
         </StatHorizontal>
         <StatHorizontal label="Place in Line">
-          {displayBN(podListing.placeInLine)}
+          {displayBN(podListing.placeInLine.plus(podListing.start))}
         </StatHorizontal>
         <StatHorizontal label="Pods Available">
           <Row gap={0.25}>
-            <TokenIcon token={PODS} /> {displayBN(podListing.remainingAmount)}
+            <TokenIcon token={PODS} />{' '}
+            {displayFullBN(podListing.remainingAmount, 6)}
           </Row>
         </StatHorizontal>
         <StatHorizontal label="Price per Pod">
           <Row gap={0.25}>
             <TokenIcon token={BEAN[1]} />{' '}
-            {displayFullBN(podListing.pricePerPod, 4, 2)}
+            {displayFullBN(podListing.pricePerPod, 6, 2)}
           </Row>
         </StatHorizontal>
-        <StatHorizontal label="Beans to Fill">
+        <StatHorizontal label="Max Beans">
           <Row gap={0.25}>
             <TokenIcon token={BEAN[1]} />{' '}
-            {displayBN(
-              podListing.remainingAmount.times(podListing.pricePerPod)
-            )}
+            {displayFullBN(getMaxListingBeans(podListing), 6)}
           </Row>
         </StatHorizontal>
       </Stack>
       {/* Form */}
-      <FillListingForm podListing={podListing} />
+      <FillListingForm
+        key={podListing.id}
+        podListing={podListing}
+        onFilled={setFilledListing}
+      />
     </Stack>
   );
 };

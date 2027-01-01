@@ -1,6 +1,6 @@
-import { Stack } from '@mui/material';
+import { Stack, Typography } from '@mui/material';
 import { Form, Formik, FormikHelpers, FormikProps } from 'formik';
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import {
   BeanstalkSDK,
@@ -31,36 +31,35 @@ import { useFetchFarmerField } from '~/state/farmer/field/updater';
 import { useFetchFarmerBalances } from '~/state/farmer/balances/updater';
 import {
   displayBN,
-  displayTokenAmount,
+  displayFullBN,
   getTokenIndex,
   MinBN,
   tokenIshEqual,
-  toTokenUnitsBN,
   transform,
 } from '~/util';
 import { ZERO_BN } from '~/constants';
 import { PodListing } from '~/state/farmer/market';
-import { optimizeFromMode } from '~/util/Farm';
 import { FC } from '~/types';
 import useFormMiddleware from '~/hooks/ledger/useFormMiddleware';
 import TokenOutput from '~/components/Common/Form/TokenOutput';
 import useSdk from '~/hooks/sdk';
 import useAccount from '~/hooks/ledger/useAccount';
 import { BalanceFrom } from '~/components/Common/Form/BalanceFromRow';
-import {
-  TokenInstance,
-  useBalanceTokens,
-  useBeanstalkTokens,
-} from '~/hooks/beanstalk/useTokens';
+import { TokenInstance, useBalanceTokens } from '~/hooks/beanstalk/useTokens';
 import { QuoteHandlerWithParams } from '~/hooks/ledger/useQuoteWithParams';
 import { useAppSelector } from '~/state';
 import { useMinTokensIn } from '~/hooks/beanstalk/useMinTokensIn';
 import TokenQuoteProviderWithParams from '~/components/Common/Form/TokenQuoteProviderWithParams';
 import { getBeanSwapOperationWithQuote } from '~/lib/Beanstalk/swap';
 
+import {
+  getListingFill,
+  getMaxListingBeans,
+  getPodPayment,
+} from './podListing';
+
 export type FillListingFormValues = FormStateNew & {
   settings: SlippageSettingsFragment;
-  maxAmountIn: BigNumber | undefined;
 };
 
 type QuoterHandlerParams = {
@@ -81,6 +80,7 @@ const FillListingV2Form: FC<
   // Formik
   values,
   setFieldValue,
+  isSubmitting,
   //
   podListing,
   contract,
@@ -93,7 +93,6 @@ const FillListingV2Form: FC<
 
   // tokens
   const { BEAN, ETH, WETH } = useBalanceTokens();
-  const { PODS } = useBeanstalkTokens();
 
   const tokenList = useMemo(() => [BEAN, ETH, WETH], [BEAN, ETH, WETH]);
   const erc20TokenMap = useTokenMap<ERC20Token | NativeToken>(tokenList);
@@ -105,122 +104,53 @@ const FillListingV2Form: FC<
   const beanstalkField = useAppSelector((s) => s._beanstalk.field);
 
   /// Derived
-  const tokenIn = values.tokens[0].token;
-  const amountIn = values.tokens[0].amount;
-  const tokenOut = BEAN;
-  const amountOut =
-    tokenIn === tokenOut // Beans
-      ? values.tokens[0].amount
-      : values.tokens[0].amountOut;
+  const input = values.tokens[0];
+  const tokenIn = input.token;
   const tokenInBalance = balances[getTokenIndex(tokenIn)];
   const slippage = values.settings.slippage;
-
-  const isReady = amountIn?.gt(0) && amountOut?.gt(0);
-  const isSubmittable = isReady;
-  const podsPurchased = amountOut?.div(podListing.pricePerPod) || ZERO_BN;
-  const placeInLine = podListing.index.minus(beanstalkField.harvestableIndex);
-
-  const minAmounIn = useMinTokensIn(tokenIn, tokenOut);
-
+  const direct = tokenIshEqual(tokenIn, BEAN);
+  const payment = getPodPayment(input, BEAN, tokenInBalance);
+  const fill = payment && getListingFill(podListing, payment.beans);
+  const placeInLine = podListing.index
+    .plus(podListing.start)
+    .minus(beanstalkField.harvestableIndex);
+  const minAmountIn = useMinTokensIn(tokenIn, BEAN);
   const quoterParams = useMemo(() => ({ slippage }), [slippage]);
 
-  /// Token select
   const handleSelectTokens = useCallback(
-    (_tokens: Set<TokenInstance>) => {
-      // If the user has typed some existing values in,
-      // save them. Add new tokens to the end of the list.
-      // FIXME: match sorting of erc20TokenList
-      const copy = new Set(_tokens);
-      const v = values.tokens.filter((x) => {
-        copy.delete(x.token);
-        return _tokens.has(x.token);
-      });
-      setFieldValue('tokens', [
-        ...v,
-        ...Array.from(copy).map((_token) => ({
-          token: _token,
-          amount: undefined,
-        })),
-      ]);
+    (tokens: Set<TokenInstance>) => {
+      const [token] = tokens;
+      if (token && !tokenIshEqual(token, tokenIn)) {
+        setFieldValue('tokens', [{ token, amount: undefined }]);
+      }
     },
-    [values.tokens, setFieldValue]
+    [tokenIn, setFieldValue]
   );
 
-  /// FIXME: standardized `maxAmountIn` approach?
-  /// When `tokenIn` or `tokenOut` changes, refresh the
-  /// max amount that the user can input of `tokenIn`.
+  // Direct BEAN fills need no asynchronous quote, even after a Formik reset.
+  const maxBeans = useMemo(() => getMaxListingBeans(podListing), [podListing]);
+  const [swapMax, setSwapMax] = useState<BigNumber>();
+  const [swapError, setSwapError] = useState(false);
+  const maxAmountIn = direct ? maxBeans : swapMax;
   useEffect(() => {
-    (async () => {
-      if (!account) return;
+    setSwapMax(undefined);
+    setSwapError(false);
+    if (direct || !account || !maxBeans.gt(0)) return;
 
-      const _pricePerPod = toTokenUnitsBN(podListing.pricePerPod, 0);
-      const _remaining = toTokenUnitsBN(podListing.remainingAmount, 0);
-      // Maximum BEAN precision is 6 decimals. remainingAmount * pricePerPod may
-      // have more decimals, so we truncate at 6.
-
-      let maxBeans = _remaining.times(_pricePerPod).dp(6, BigNumber.ROUND_UP);
-      const diff = maxBeans
-        .div(podListing.pricePerPod)
-        .dp(6, BigNumber.ROUND_DOWN)
-        .minus(podListing.remainingAmount);
-
-      let loop = 0;
-      let found = false;
-
-      do {
-        let adjustedMaxBeans;
-        if (diff.isPositive()) {
-          adjustedMaxBeans = maxBeans.minus(new BigNumber(loop * 0.0000001));
-        } else {
-          adjustedMaxBeans = maxBeans.plus(new BigNumber(loop * 0.0000001));
-        }
-        const adjustedPodAmount = adjustedMaxBeans
-          .div(podListing.pricePerPod)
-          .dp(6, BigNumber.ROUND_DOWN);
-        if (adjustedPodAmount.eq(podListing.remainingAmount)) {
-          maxBeans = adjustedMaxBeans;
-          found = true;
-        } else {
-          loop += 1;
-        }
-      } while (found === false && loop < 50);
-
-      if (maxBeans.gt(0)) {
-        if (tokenIshEqual(tokenIn, BEAN)) {
-          /// 1 POD is consumed by 1 BEAN
-          setFieldValue('maxAmountIn', maxBeans);
-        } else if (!tokenIshEqual(tokenIn, BEAN)) {
-          /// Estimate how many ETH it will take to buy `maxBeans` BEAN.
-          /// TODO: across different forms of `tokenIn`.
-          /// This (obviously) only works for Eth and Weth.
-          const estimate = await sdk.beanSwap.quoter.route(
-            sdk.tokens.BEAN,
-            tokenIn,
-            transform(maxBeans, 'tokenValue', sdk.tokens.BEAN),
-            slippage
-          );
-
-          setFieldValue(
-            'maxAmountIn',
-            transform(estimate.minBuyAmount, 'bnjs', tokenIn)
-          );
-        } else {
-          throw new Error(`Unsupported tokenIn: ${tokenIn.symbol}`);
-        }
-      } else {
-        setFieldValue('maxAmountIn', ZERO_BN);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    BEAN,
-    account,
-    podListing.pricePerPod,
-    podListing.remainingAmount,
-    tokenIn,
-    sdk,
-    slippage,
-  ]);
+    let active = true;
+    sdk.beanSwap.quoter
+      .route(BEAN, tokenIn, transform(maxBeans, 'tokenValue', BEAN), slippage)
+      .then((estimate) => {
+        if (active)
+          setSwapMax(transform(estimate.minBuyAmount, 'bnjs', tokenIn));
+      })
+      .catch(() => {
+        if (active) setSwapError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [BEAN, account, direct, maxBeans, tokenIn, sdk, slippage]);
 
   return (
     <Form autoComplete="off">
@@ -236,15 +166,12 @@ const FillListingV2Form: FC<
       />
       <Stack gap={1}>
         <TokenQuoteProviderWithParams<{ slippage: number }>
-          key="tokens.0"
+          key={getTokenIndex(tokenIn)}
           name="tokens.0"
           tokenOut={BEAN}
-          disabled={!values.maxAmountIn}
-          min={minAmounIn}
-          max={MinBN(
-            values.maxAmountIn || ZERO_BN,
-            tokenInBalance?.total || ZERO_BN
-          )}
+          disabled={!account || !maxAmountIn?.gt(0)}
+          min={minAmountIn}
+          max={MinBN(maxAmountIn || ZERO_BN, tokenInBalance?.total || ZERO_BN)}
           params={quoterParams}
           balance={tokenInBalance || undefined}
           state={values.tokens[0]}
@@ -253,59 +180,42 @@ const FillListingV2Form: FC<
           balanceFrom={BalanceFrom.TOTAL}
           size="small"
         />
-        {isReady ? (
+        {swapError || fill?.error || !maxBeans.gt(0) ? (
+          <Typography variant="body2" color="error">
+            {swapError
+              ? 'Unable to quote this token. Try paying with BEAN.'
+              : fill?.error || 'This listing is too small to fill.'}
+          </Typography>
+        ) : null}
+        {fill?.pods && payment ? (
           <>
             <TxnSeparator mt={0} />
-            {/* Pods Output */}
             <TokenOutput size="small">
               <TokenOutput.Row
                 token={sdk.tokens.PODS}
-                amount={podsPurchased}
+                amount={fill.pods}
                 amountTooltip={
                   <>
-                    {displayTokenAmount(amountOut!, BEAN)} /{' '}
-                    {displayBN(podListing.pricePerPod)} Beans per Pod
-                    <br />= {displayTokenAmount(podsPurchased, PODS)}
+                    {displayFullBN(payment.beans, 6)} BEAN at{' '}
+                    {displayFullBN(podListing.pricePerPod, 6)} BEAN per Pod
+                    <br />
+                    {displayFullBN(fill.pods, 6)} Pods
                   </>
                 }
                 amountSuffix={` @ ${displayBN(placeInLine)}`}
                 size="small"
               />
             </TokenOutput>
-            {/* <Box>
-              <Accordion variant="outlined">
-                <StyledAccordionSummary title="Transaction Details" />
-                <AccordionDetails>
-                  <TxnPreview
-                    actions={[
-                      tokenIn === Bean ? undefined : {
-                        type: ActionType.SWAP,
-                        tokenIn,
-                        tokenOut,
-                        /// FIXME: these are asserted by !!isReady
-                        amountIn:   amountIn!,
-                        amountOut:  amountOut!,
-                      },
-                      {
-                        type: ActionType.BUY_PODS,
-                        podAmount: podsPurchased,
-                        pricePerPod: podListing.pricePerPod,
-                        placeInLine: placeInLine
-                      },
-                    ]}
-                  />
-                </AccordionDetails>
-              </Accordion>
-            </Box> */}
           </>
         ) : null}
         <SmartSubmitButton
           type="submit"
           variant="contained"
           color="primary"
-          disabled={!isSubmittable}
+          disabled={isSubmitting || !fill?.pods || !maxAmountIn?.gt(0)}
+          loading={isSubmitting}
           contract={contract}
-          tokens={values.tokens}
+          tokens={fill?.pods && payment ? payment.approvalTokens : []}
           mode="auto"
         >
           Fill
@@ -324,7 +234,7 @@ const useFillListingPreferredTokens = () => {
     () => [
       {
         token: BEAN,
-        minimum: new BigNumber(1), // $1
+        minimum: new BigNumber(0.000001), // One microBean
       },
       {
         token: ETH,
@@ -341,7 +251,8 @@ const useFillListingPreferredTokens = () => {
 
 const FillListingForm: FC<{
   podListing: PodListing;
-}> = ({ podListing }) => {
+  onFilled: (id: string) => void;
+}> = ({ podListing, onFilled }) => {
   /// Tokens
   const preferredTokens = useFillListingPreferredTokens();
 
@@ -372,7 +283,6 @@ const FillListingForm: FC<{
           amount: undefined,
         },
       ],
-      maxAmountIn: undefined,
     }),
     [baseToken]
   );
@@ -410,70 +320,36 @@ const FillListingForm: FC<{
       let txToast;
       try {
         await middleware.before();
-        const formData = values.tokens[0];
-        const tokenIn = formData.token;
-        const amountIn = formData.amount;
-        const amountBeans =
-          tokenIn === Bean ? formData.amount : formData.amountOut;
-
-        // Checks
-        if (!podListing) throw new Error('No Pod Listing found');
         if (!signer || !account) throw new Error('Connect a wallet');
-        if (values.tokens.length > 1)
+        if (values.tokens.length !== 1)
           throw new Error('Only one input token supported');
-        if (
-          !formData.amount ||
-          !amountBeans ||
-          amountBeans.eq(0) ||
-          !amountIn ||
-          amountIn.eq(0)
-        )
-          throw new Error('No amount set');
-        if (amountBeans.lt(podListing.minFillAmount))
-          throw new Error(
-            `This Listing requires a minimum fill amount of ${displayTokenAmount(
-              podListing.minFillAmount,
-              sdk.tokens.PODS
-            )}`
-          );
 
-        const data: string[] = [];
-        const amountPods = amountBeans.div(podListing.pricePerPod);
+        const formData = values.tokens[0];
+        const { token: tokenIn, amount: amountIn } = formData;
+        const payment = getPodPayment(
+          formData,
+          Bean,
+          balances[getTokenIndex(tokenIn)]
+        );
+        if (!amountIn || !payment)
+          throw new Error('Check your balance and payment amount.');
+        const { beans: amountBeans, fromMode, direct } = payment;
+        const fill = getListingFill(podListing, amountBeans);
+        if (!fill.pods) throw new Error(fill.error);
 
         let farm;
         let finalFromMode: FarmFromMode;
 
         txToast = new TransactionToast({
-          loading: `Buying ${displayTokenAmount(
-            amountPods,
-            sdk.tokens.PODS
-          )} for ${displayTokenAmount(amountBeans, Bean)}...`,
+          loading: `Buying ${displayFullBN(fill.pods, 6)} Pods for ${displayFullBN(amountBeans, 6)} BEAN...`,
           success: 'Fill successful.',
         });
 
-        /// Fill Listing directly from BEAN
-        if (tokenIshEqual(tokenIn, Bean)) {
-          // No swap occurs, so we know exactly how many beans are going in.
-          // We can select from INTERNAL, EXTERNAL, INTERNAL_EXTERNAL.
-          finalFromMode = optimizeFromMode(
-            amountBeans,
-            balances[getTokenIndex(Bean)]
-          );
+        if (direct) {
+          finalFromMode = fromMode;
           farm = sdk.farm.create();
-          // tokenInNew = sdk.tokens.BEAN; // FIXME
         } else {
           farm = sdk.farm.createAdvancedFarm();
-          /// Swap to BEAN and buy
-          // Require a quote
-          if (!formData.amountOut)
-            throw new Error(`No quote available for ${formData.token.symbol}`);
-
-          const swapFromMode = optimizeFromMode(
-            amountIn,
-            balances[getTokenIndex(tokenIn)]
-          );
-          console.log('swapFromMode', swapFromMode);
-
           const swap = getBeanSwapOperationWithQuote(
             formData.beanSwapQuote,
             tokenIn,
@@ -482,7 +358,7 @@ const FillListingForm: FC<{
             amountBeans,
             values.settings.slippage,
             account,
-            swapFromMode,
+            fromMode,
             FarmToMode.INTERNAL
           );
 
@@ -519,18 +395,13 @@ const FillListingForm: FC<{
               maxHarvestableIndex: to6DecimalStr(
                 podListing.maxHarvestableIndex
               ),
-              minFillAmount: to6DecimalStr(podListing.minFillAmount || 0), // minFillAmount for listings is measured in Beans
+              minFillAmount: to6DecimalStr(podListing.minFillAmount),
               mode: podListing.mode,
             },
-            amountInStep, // FIXME: number type?
+            amountInStep,
             finalFromMode,
           ])
         );
-
-        console.debug('[FillListing] ', {
-          length: data.length,
-          data,
-        });
 
         const amountInTV = transform(amountIn, 'tokenValue', tokenIn);
         const txn = await farm.execute(amountInTV, {
@@ -540,12 +411,16 @@ const FillListingForm: FC<{
         txToast.confirming(txn);
         const receipt = await txn.wait();
 
-        await Promise.all([
-          refetchFarmerField(), // refresh plots; increment pods
-          refetchFarmerBalances(), // decrement balance of tokenIn
-        ]);
         txToast.success(receipt);
-        formActions.resetForm();
+        onFilled(podListing.id);
+
+        // A failed refresh must not report a confirmed purchase as failed.
+        await Promise.all([
+          refetchFarmerField(),
+          refetchFarmerBalances(),
+        ]).catch((error) =>
+          console.error('Failed to refresh Pod balances', error)
+        );
       } catch (err) {
         console.error(err);
         if (txToast) {
@@ -563,6 +438,7 @@ const FillListingForm: FC<{
       Bean,
       podListing,
       signer,
+      onFilled,
       refetchFarmerField,
       refetchFarmerBalances,
       balances,
