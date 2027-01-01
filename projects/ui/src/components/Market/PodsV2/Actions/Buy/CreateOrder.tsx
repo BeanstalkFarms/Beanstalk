@@ -29,7 +29,6 @@ import { Beanstalk } from '~/generated';
 import { useFetchFarmerBalances } from '~/state/farmer/balances/updater';
 import { useFetchFarmerMarket } from '~/state/farmer/market/updater';
 import { ActionType } from '~/util/Actions';
-import { optimizeFromMode } from '~/util/Farm';
 import {
   displayFullBN,
   toStringBaseUnitBN,
@@ -66,6 +65,7 @@ import {
 } from '~/hooks/ledger/useQuoteWithParams';
 import { getBeanSwapOperationWithQuote } from '~/lib/Beanstalk/swap';
 import { ContractTransaction } from 'ethers';
+import { getPodPayment } from './podListing';
 
 type IBeanSwapQuote = {
   beanSwapQuote: BeanSwapNodeQuote | undefined;
@@ -152,25 +152,12 @@ const CreateOrderV2Form: FC<
 
   const [showTokenSelect, handleOpen, handleClose] = useToggle();
 
-  
-
   const handleSelectTokens = useCallback(
-    (_tokens: Set<Token>) => {
-      // If the user has typed some existing values in,
-      // save them. Add new tokens to the end of the list.
-      // FIXME: match sorting of erc20TokenList
-      const copy = new Set(_tokens);
-      const v = values.tokens.filter((x) => {
-        copy.delete(x.token);
-        return _tokens.has(x.token);
-      });
-      setFieldValue('tokens', [
-        ...v,
-        ...Array.from(copy).map((_token) => ({
-          token: _token,
-          amount: undefined,
-        })),
-      ]);
+    (tokens: Set<Token>) => {
+      const [token] = tokens;
+      if (token && !tokenIshEqual(token, values.tokens[0].token)) {
+        setFieldValue('tokens', [{ token, amount: undefined }]);
+      }
     },
     [values.tokens, setFieldValue]
   );
@@ -185,10 +172,12 @@ const CreateOrderV2Form: FC<
   const tokenIn = values.tokens[0].token;
   const amountIn = values.tokens[0].amount;
   const tokenOut = Bean;
-  const amountOut =
-    tokenIn === tokenOut // Beans
-      ? values.tokens[0].amount
-      : values.tokens[0].amountOut;
+  const payment = getPodPayment(
+    values.tokens[0],
+    Bean,
+    balances[getTokenIndex(tokenIn)]
+  );
+  const amountOut = payment?.beans;
 
   const isReady =
     amountIn &&
@@ -246,7 +235,7 @@ const CreateOrderV2Form: FC<
           <>
             {values.tokens.map((state, index) => (
               <TokenQuoteProviderWithParams<PodOrderFormParams>
-                key={`tokens.${index}`}
+                key={getTokenIndex(state.token)}
                 name={`tokens.${index}`}
                 quoteSettings={quoterSettings}
                 tokenOut={Bean}
@@ -290,7 +279,7 @@ const CreateOrderV2Form: FC<
               <TxnAccordion>
                 <TxnPreview
                   actions={[
-                    tokenIn === tokenOut
+                    payment.direct
                       ? undefined
                       : {
                           type: ActionType.SWAP,
@@ -332,7 +321,7 @@ const CreateOrderV2Form: FC<
             variant="contained"
             color="primary"
             contract={contract}
-            tokens={values.tokens}
+            tokens={payment?.approvalTokens ?? []}
             mode="auto"
             sx={{ width: '100%', outline: '6.5px solid white' }}
           >
@@ -448,20 +437,19 @@ const CreateOrderProvider: FC<{}> = () => {
         const tokenData = values.tokens[0];
         const { pricePerPod, placeInLine } = values;
 
-        const beanOutBN = Bean.equals(tokenData.token) ? tokenData.amount : tokenData.amountOut;
-        if (!beanOutBN) {
-          throw new Error("Expected bean amount gt > 0")
+        const payment = getPodPayment(
+          tokenData,
+          Bean,
+          balances[getTokenIndex(tokenData.token)]
+        );
+        if (!tokenData.amount || !payment) {
+          throw new Error('Check your balance and payment amount.');
         }
-        const beanUsed = Bean.fromHuman(beanOutBN.toString());
-
-        if (!tokenData?.amount || tokenData.amount.eq(0)) {
-          throw new Error('No amount set');
-        }
+        const beanUsed = Bean.fromHuman(payment.beans.toString());
         if (!pricePerPod || !placeInLine) throw new Error('Missing data');
 
         ///
         let txn: ContractTransaction;
-        const inputToken = tokenData.token;
 
         ///
         txToast = new TransactionToast({
@@ -473,7 +461,7 @@ const CreateOrderProvider: FC<{}> = () => {
         /// We only need one call to do this, so we skip
         /// the farm() call below to optimize gas.
 
-        if (tokenIshEqual(Bean, inputToken)) {
+        if (payment.direct) {
           const tx = beanstalk.createPodOrder(
             {
               orderer: account || '',
@@ -483,7 +471,7 @@ const CreateOrderProvider: FC<{}> = () => {
               fieldId: '0',
             },
             toStringBaseUnitBN(tokenData.amount, Bean.decimals),
-            optimizeFromMode(tokenData.amount, balances[getTokenIndex(Bean)])
+            payment.fromMode
           );
 
           txn = await tx;
@@ -504,7 +492,7 @@ const CreateOrderProvider: FC<{}> = () => {
             tokenData.amountOut,
             values.settings.slippage,
             account,
-            optimizeFromMode(tokenData.amount, balances[getTokenIndex(Bean)])
+            payment.fromMode
           );
 
           if (!swapOperation) {

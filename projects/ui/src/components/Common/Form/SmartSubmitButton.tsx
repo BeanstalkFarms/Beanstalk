@@ -274,6 +274,7 @@ const SmartSubmitButton: FC<
       {nextApprovalToken ? (
         <LoadingButton
           {...props}
+          type="button"
           onClick={handleClickApproveButton}
           loading={isApproving}
         >
